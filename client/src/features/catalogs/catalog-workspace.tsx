@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronLeft, ChevronRight, Plus, ScanSearch } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -12,18 +12,18 @@ import type { Catalog, ProductDetail } from "../../api/types";
 import { loadSettings } from "../../api/settings";
 import { useAuth } from "../../auth/auth-state";
 import { ErrorAlert, SuccessAlert } from "../../components/error-alert";
+import { ConfirmDialog } from "../../components/confirm-dialog";
 import { IconAction } from "../../components/icon-action";
 import { PageHeader } from "../../components/page-header";
 import { PinItemButton } from "../../components/pin-item-button";
 import { ShareItemButton } from "../../components/share-item-button";
 import { usePagedList } from "../../lib/use-paged-list";
 import { ProductForm } from "../products/product-form";
-import { CatalogExtractionDialog } from "./catalog-extraction-dialog";
 import { useCatalogNeighbors, type CatalogNeighbor } from "./use-catalog-neighbors";
 
 export function CatalogWorkspace() {
   const { catalogId = "" } = useParams();
-  // Remount per catalog so the source page, review dialog and product form start fresh.
+  // Remount per catalog so the source page and product form start fresh.
   return <CatalogWorkspaceContent key={catalogId} catalogId={catalogId} />;
 }
 
@@ -41,7 +41,12 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
   const [sourcePage, setSourcePage] = useState(1);
   const [productOpen, setProductOpen] = useState(false);
   const [createdProduct, setCreatedProduct] = useState<string | null>(null);
-  const [reviewOpen, setReviewOpen] = useState(false);
+  const [populating, setPopulating] = useState(false);
+  const [populateError, setPopulateError] = useState<string | null>(null);
+  const [populateNotice, setPopulateNotice] = useState<string | null>(null);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: loadSettings });
   const analysisEnabled = settingsQuery.data?.catalogExtractionEnabled === true;
   const list = usePagedList();
@@ -52,8 +57,11 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
       (await apiRequest<{ catalog: Catalog }>("GET", `/catalogs/${catalogId}`)).catalog,
     // The list row renders the header at once; the detail request still runs (and is audited) as usual.
     placeholderData: neighbors.listed,
+    refetchInterval: (query) =>
+      query.state.data?.analysisStatus === "queued" || query.state.data?.analysisStatus === "processing" ? 3000 : false,
   });
   const catalog = catalogQuery.data;
+  const analyzing = catalog?.analysisStatus === "queued" || catalog?.analysisStatus === "processing";
   const pdfUrl = `/api/v1/catalogs/${catalogId}/view#page=${sourcePage}`;
   const browsed = (location.state as { browsed?: boolean } | null)?.browsed === true;
 
@@ -71,6 +79,48 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
       replace: true,
       state: { browsed: true },
     });
+  }
+
+  async function getCatalogInformation() {
+    setPopulating(true);
+    setPopulateError(null);
+    setPopulateNotice(null);
+    try {
+      const response = await apiRequest<{ results: { catalogId: string; outcome: string }[] }>(
+        "POST",
+        "/catalogs/populate",
+        { catalogIds: [catalogId] },
+      );
+      const queued = response.results.some((item) => item.outcome === "queued");
+      setPopulateNotice(queued ? t("catalogs.populateQueued", { count: 1 }) : t("catalogs.populateNothing"));
+      await queryClient.invalidateQueries({ queryKey: ["catalog", catalogId] });
+    } catch (error) {
+      setPopulateError(errorMessage(error));
+    } finally {
+      setPopulating(false);
+    }
+  }
+
+  async function deleteCatalog() {
+    if (!catalog) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await apiRequest("DELETE", `/catalogs/${catalog.id}`);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["catalogs"] }),
+        queryClient.invalidateQueries({ queryKey: ["catalog", catalogId] }),
+        queryClient.invalidateQueries({ queryKey: ["supplier"] }),
+        queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
+        queryClient.invalidateQueries({ queryKey: ["categories"] }),
+      ]);
+      setDeleteConfirmOpen(false);
+      navigate({ pathname: "/catalogs", search: location.search }, { replace: true });
+    } catch (error) {
+      setDeleteError(errorMessage(error));
+    } finally {
+      setDeleting(false);
+    }
   }
 
   async function onSaved(product: ProductDetail) {
@@ -92,7 +142,7 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
           { label: catalog?.name ?? t("catalogs.workspaceTitle") },
         ]}
       />
-      <ErrorAlert message={catalogQuery.error ? errorMessage(catalogQuery.error) : null} />
+      <ErrorAlert message={deleteError ?? (catalogQuery.error ? errorMessage(catalogQuery.error) : null)} />
       {!catalog ? null : (
         <Card className="relative flex min-h-[calc(100dvh-13rem)] flex-col gap-0 overflow-hidden py-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">
@@ -133,10 +183,31 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
                 />
                 <ShareItemButton itemType="catalog" itemId={catalog.id} itemName={catalog.name} iconOnly />
               </div>
-              {analysisEnabled ? (
-                <Button type="button" variant="outline" size="sm" onClick={() => setReviewOpen(true)}>
-                  <ScanSearch />
-                  {t("catalogs.reviewButton")}
+              {isAdmin && analysisEnabled ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={populating || analyzing}
+                  onClick={() => void getCatalogInformation()}
+                >
+                  <Sparkles />
+                  {t("catalogs.getInformation")}
+                </Button>
+              ) : null}
+              {isAdmin ? (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  disabled={deleting}
+                  onClick={() => {
+                    setDeleteError(null);
+                    setDeleteConfirmOpen(true);
+                  }}
+                >
+                  <Trash2 />
+                  {t("catalogs.deleteCatalog")}
                 </Button>
               ) : null}
               <label className="flex items-center gap-2 text-sm">
@@ -154,6 +225,16 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
               </label>
             </div>
           </div>
+          {populateError ? (
+            <div className="border-b px-4 py-3">
+              <ErrorAlert message={populateError} />
+            </div>
+          ) : null}
+          {populateNotice ? (
+            <div className="border-b px-4 py-3">
+              <SuccessAlert message={populateNotice} />
+            </div>
+          ) : null}
           {createdProduct ? (
             <div className="border-b px-4 py-3">
               <SuccessAlert message={t("catalogs.productCreatedInWorkspace", { name: createdProduct })} />
@@ -180,22 +261,25 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
           ) : null}
         </Card>
       )}
-      {catalog && analysisEnabled && reviewOpen ? (
-        <CatalogExtractionDialog
-          catalog={catalog}
-          isAdmin={isAdmin}
-          onClose={() => {
-            setReviewOpen(false);
-            void queryClient.invalidateQueries({ queryKey: ["catalog", catalogId] });
-          }}
-        />
-      ) : null}
       {catalog && isAdmin && productOpen ? (
         <ProductForm
           defaultSupplierId={catalog.supplierId ?? undefined}
           sourceCatalog={{ catalogId: catalog.id, pageNumbers: [sourcePage] }}
           onClose={() => setProductOpen(false)}
           onSaved={onSaved}
+        />
+      ) : null}
+      {catalog && isAdmin ? (
+        <ConfirmDialog
+          open={deleteConfirmOpen}
+          title={t("catalogs.confirmDeleteTitle", { name: catalog.name })}
+          description={t("catalogs.confirmDeleteFileDescription")}
+          confirmLabel={t("catalogs.deleteCatalog")}
+          busy={deleting}
+          onConfirm={() => void deleteCatalog()}
+          onCancel={() => {
+            if (!deleting) setDeleteConfirmOpen(false);
+          }}
         />
       ) : null}
     </div>

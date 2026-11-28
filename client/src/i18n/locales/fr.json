@@ -98,7 +98,10 @@
     "email": "Adresse e-mail",
     "password": "Mot de passe",
     "signIn": "Se connecter",
-    "signingIn": "Connexion en cours…"
+    "signingIn": "Connexion en cours…",
+    "sessionCheckTitle": "Impossible de vérifier votre session",
+    "sessionCheckDescription": "Votre session est peut-être toujours active. Vérifiez votre connexion et réessayez.",
+    "retrySessionCheck": "Réessayer"
   },
   "account": {
     "title": "Mon compte",
@@ -401,6 +404,7 @@
     },
     "reviewAria": "Examiner l'extraction de {{name}}",
     "reviewButton": "Examiner",
+    "getInformation": "Obtenir les informations du catalogue",
     "reviewTitle": "Examiner l'analyse : {{name}}",
     "reviewDescription": "L'analyse envoie des pages du PDF à Google Gemini et peut entraîner des frais. Le fournisseur et les étiquettes détectés sont attribués automatiquement au catalogue à la fin de l'analyse ; un fournisseur existant n'est jamais remplacé.",
     "populate": "Renseigner le fournisseur et les étiquettes",

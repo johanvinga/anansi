@@ -1,5 +1,17 @@
 # React + TypeScript + Vite
 
+## Sessions and releases
+
+Session checks retry automatically after network, rate-limit, or server failures,
+without redirecting away from the requested page. Other errors offer a manual retry.
+After an expired session, signing in returns to the original URL and its filters.
+An intentional logout does not restore the previous page. Unsaved form contents
+and PDF viewer position are not preserved across a full reload.
+
+Existing sessions survive a server restart only while the same PostgreSQL database
+and `SESSION_SECRET` are retained. Run the client recovery tests with `npm test`
+(Node.js 22.6 or newer).
+
 ## Catalog analysis
 
 PDF catalog analysis is disabled by default. To enable it, set

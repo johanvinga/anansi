@@ -89,6 +89,8 @@ A web application that lets authenticated users manage **suppliers**, the **asse
 | FR-AUTH-07 | Generic error messages shall be returned for failed logins (no user-enumeration). |
 | FR-AUTH-08 | A command-line seed script shall create the first admin account from an email and password. |
 | FR-AUTH-09 | Sessions shall expire after a configurable period of inactivity (default 8 hours). |
+| FR-AUTH-10 | If the session check fails for a reason other than an unauthenticated response, the client shall retain the requested page, display the error and allow retry. Transient network, rate-limit and server failures shall also be retried automatically. |
+| FR-AUTH-11 | When authentication is required, the client shall return the user to the requested internal page, including its query and fragment, after login and any required password change. Explicit logout shall not automatically restore the previous page. |
 
 ### 4.2 Suppliers (FR-SUP)
 
