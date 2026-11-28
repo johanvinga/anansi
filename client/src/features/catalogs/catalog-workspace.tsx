@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Plus, ScanSearch } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, Plus, ScanSearch } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -12,12 +12,26 @@ import type { Catalog, ProductDetail } from "../../api/types";
 import { loadSettings } from "../../api/settings";
 import { useAuth } from "../../auth/auth-state";
 import { ErrorAlert, SuccessAlert } from "../../components/error-alert";
+import { IconAction } from "../../components/icon-action";
 import { PageHeader } from "../../components/page-header";
+import { PinItemButton } from "../../components/pin-item-button";
+import { ShareItemButton } from "../../components/share-item-button";
+import { usePagedList } from "../../lib/use-paged-list";
 import { ProductForm } from "../products/product-form";
 import { CatalogExtractionDialog } from "./catalog-extraction-dialog";
+import { useCatalogNeighbors, type CatalogNeighbor } from "./use-catalog-neighbors";
 
 export function CatalogWorkspace() {
   const { catalogId = "" } = useParams();
+  // Remount per catalog so the source page, review dialog and product form start fresh.
+  return <CatalogWorkspaceContent key={catalogId} catalogId={catalogId} />;
+}
+
+interface CatalogWorkspaceContentProps {
+  catalogId: string;
+}
+
+function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -30,18 +44,33 @@ export function CatalogWorkspace() {
   const [reviewOpen, setReviewOpen] = useState(false);
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: loadSettings });
   const analysisEnabled = settingsQuery.data?.catalogExtractionEnabled === true;
+  const list = usePagedList();
+  const neighbors = useCatalogNeighbors(catalogId, list);
   const catalogQuery = useQuery({
     queryKey: ["catalog", catalogId],
     queryFn: async () =>
       (await apiRequest<{ catalog: Catalog }>("GET", `/catalogs/${catalogId}`)).catalog,
+    // The list row renders the header at once; the detail request still runs (and is audited) as usual.
+    placeholderData: neighbors.listed,
   });
   const catalog = catalogQuery.data;
   const pdfUrl = `/api/v1/catalogs/${catalogId}/view#page=${sourcePage}`;
+  const browsed = (location.state as { browsed?: boolean } | null)?.browsed === true;
 
   // Going back through history restores the list's search, filters, and page from the URL.
   function goBack() {
-    if (location.key === "default") navigate("/catalogs");
+    if (browsed) navigate({ pathname: "/catalogs", search: location.search }, { replace: true });
+    else if (location.key === "default") navigate("/catalogs");
     else navigate(-1);
+  }
+
+  // Replaces the history entry so Back still leaves the workspace in one step.
+  function openNeighbor(neighbor: CatalogNeighbor | null) {
+    if (!neighbor) return;
+    navigate(`/catalogs/${neighbor.catalog.id}/workspace${neighbor.search}`, {
+      replace: true,
+      state: { browsed: true },
+    });
   }
 
   async function onSaved(product: ProductDetail) {
@@ -77,7 +106,33 @@ export function CatalogWorkspace() {
                 <p className="text-xs text-muted-foreground">{t("catalogs.browserPdfHint")}</p>
               </div>
             </div>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              {neighbors.position ? (
+                <span className="text-xs tabular-nums text-muted-foreground">
+                  {t("catalogs.catalogPosition", neighbors.position)}
+                </span>
+              ) : null}
+              <div className="flex items-center gap-1">
+                <IconAction
+                  label={t("catalogs.previousCatalog", { name: neighbors.previous?.catalog.name ?? "" })}
+                  icon={ChevronLeft}
+                  disabled={!neighbors.previous}
+                  onClick={() => openNeighbor(neighbors.previous)}
+                />
+                <IconAction
+                  label={t("catalogs.nextCatalog", { name: neighbors.next?.catalog.name ?? "" })}
+                  icon={ChevronRight}
+                  disabled={!neighbors.next}
+                  onClick={() => openNeighbor(neighbors.next)}
+                />
+                <PinItemButton
+                  itemType="catalog"
+                  itemId={catalog.id}
+                  label={catalog.name}
+                  onChange={() => void queryClient.invalidateQueries({ queryKey: ["catalogs"], refetchType: "none" })}
+                />
+                <ShareItemButton itemType="catalog" itemId={catalog.id} itemName={catalog.name} iconOnly />
+              </div>
               {analysisEnabled ? (
                 <Button type="button" variant="outline" size="sm" onClick={() => setReviewOpen(true)}>
                   <ScanSearch />
