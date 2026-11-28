@@ -4,9 +4,10 @@ import { Boxes } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
-import { apiRequest } from "./api/client";
+import { apiRequest, errorMessage } from "./api/client";
 import type { CurrentUser } from "./api/types";
 import { useAuth } from "./auth/auth-state";
+import { returnLocation } from "./auth/session-recovery";
 import { CatalogsPage } from "./features/catalogs/catalogs-page";
 import { CatalogWorkspace } from "./features/catalogs/catalog-workspace";
 import { AccountPage } from "./features/account/account-page";
@@ -21,10 +22,11 @@ import { AppShell } from "./layout/app-shell";
 import { DashboardPage } from "./features/dashboard/dashboard-page";
 import { TagsPage } from "./features/tags/tags-page";
 import { CategoriesPage } from "./features/categories/categories-page";
+import { ErrorAlert } from "./components/error-alert";
 
 export function App() {
   const { t } = useTranslation();
-  const { user, isLoading, logout, setUser } = useAuth();
+  const { user, isLoading, sessionError, signedOut, retrySession, logout, setUser } = useAuth();
   const location = useLocation();
   const isAdmin = user?.role === "admin";
 
@@ -39,11 +41,36 @@ export function App() {
     );
   }
 
+  if (sessionError !== null) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-muted/40 p-4">
+        <Card className="w-full max-w-md gap-6 py-6">
+          <CardHeader className="px-6">
+            <CardTitle>{t("auth.sessionCheckTitle")}</CardTitle>
+            <CardDescription>{t("auth.sessionCheckDescription")}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-col gap-4 px-6">
+            <ErrorAlert message={errorMessage(sessionError)} />
+            <Button type="button" variant="outline" onClick={retrySession}>
+              {t("auth.retrySessionCheck")}
+            </Button>
+          </CardContent>
+        </Card>
+      </main>
+    );
+  }
+
   if (!user) {
     return (
       <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="*" element={<Navigate to="/login" state={{ from: location.pathname }} replace />} />
+        <Route
+          path="/login"
+          element={signedOut && location.state ? <Navigate to="/login" state={null} replace /> : <LoginPage />}
+        />
+        <Route
+          path="*"
+          element={<Navigate to="/login" state={signedOut ? null : { from: location }} replace />}
+        />
       </Routes>
     );
   }
@@ -75,9 +102,13 @@ export function App() {
     );
   }
 
+  const destination = returnLocation(location.state);
   return (
     <Routes>
-      <Route path="/login" element={<Navigate to="/" replace />} />
+      <Route
+        path="/login"
+        element={<Navigate to={destination ?? "/"} state={destination?.state} replace />}
+      />
       <Route element={<AppShell />}>
           <Route index element={<DashboardPage />} />
           <Route path="dashboard" element={<Navigate to="/" replace />} />

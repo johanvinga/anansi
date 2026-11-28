@@ -4,6 +4,9 @@ import type { CurrentUser } from "../api/types";
 export interface AuthContextValue {
   user: CurrentUser | null;
   isLoading: boolean;
+  sessionError: unknown | null;
+  signedOut: boolean;
+  retrySession: () => void;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
   setUser: (user: CurrentUser) => void;
