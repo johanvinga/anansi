@@ -3,6 +3,7 @@ import type { Database } from "../db.js";
 import { errors } from "../errors.js";
 import { nameKeyOf } from "../lib/text.js";
 import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "./audit.service.js";
+import { matchCatalogTagName } from "./catalog-tag-matching.js";
 import { syncSupplierTags } from "./tag.service.js";
 
 interface Evidence {
@@ -72,10 +73,9 @@ export async function reviewCatalogTagAnalysis(
     where: { isArchived: false },
     select: { id: true, nameEn: true, nameFr: true, nameKey: true },
   });
-  const matchTag = (tag: TaggedName) => existingTags.find((existing) =>
-    existing.nameKey === nameKeyOf(tag.en) ||
-    (tag.fr.trim() && existing.nameKey === nameKeyOf(tag.fr)),
-  ) ?? null;
+  const matchTag = (tag: TaggedName) =>
+    matchCatalogTagName(tag.en, existingTags) ??
+    (tag.fr.trim() ? matchCatalogTagName(tag.fr, existingTags) : null);
   const toReviewTag = (tag: TaggedName) => ({
     name: { en: tag.en, fr: tag.fr },
     confidence: tag.confidence,
@@ -207,6 +207,8 @@ export async function reviewCatalogSupplierAnalysis(
     website: SupplierEvidence | null;
     email: SupplierEvidence | null;
     phone: SupplierEvidence | null;
+    contactMethods?: { type: string; label: string; value: SupplierEvidence }[];
+    additionalDetails?: { label: string; value: SupplierEvidence }[];
     contacts: { name: SupplierEvidence; role: SupplierEvidence | null }[];
   } | null;
   const supplier = rawSupplier
@@ -239,6 +241,8 @@ export async function reviewCatalogSupplierAnalysis(
       website: supplier.website,
       email: supplier.email,
       phone: supplier.phone,
+      contactMethods: Array.isArray(supplier.contactMethods) ? supplier.contactMethods : [],
+      additionalDetails: Array.isArray(supplier.additionalDetails) ? supplier.additionalDetails : [],
       contacts: supplier.contacts,
     } : null,
     exactMatch,

@@ -85,6 +85,8 @@ describe("Gemini whole-catalog analysis", () => {
       website: null,
       email: null,
       phone: null,
+      contactMethods: [],
+      additionalDetails: [],
       contacts: [],
     };
     expect(parseGeminiCatalogResponse(JSON.stringify({ supplier, products: [] }), "STOP", 2).supplier).toEqual(supplier);
@@ -99,6 +101,31 @@ describe("Gemini whole-catalog analysis", () => {
     expect(() => parseGeminiCatalogResponse('{"products":[{}]}', "STOP", 2, "tags")).toThrow(/invalid catalog response/);
   });
 
+  it("accepts free-text tag names and removes supplier metadata from Prompt B", () => {
+    const result = parseGeminiCatalogResponse(JSON.stringify({
+      supplier: { name: "ignored" },
+      catalogTags: [{
+        tag: "Massage Chair",
+        confidence: 0.97,
+        evidence: [{ pageNumber: 1, excerpt: "Massage Chair" }],
+      }],
+      products: [{
+        name: "Massage Chair",
+        tags: [{
+          tag: "Massage Chair",
+          confidence: 0.97,
+          evidence: [{ pageNumber: 1, excerpt: "Massage Chair" }],
+        }],
+        evidence: [{ pageNumber: 1, excerpt: "Massage Chair" }],
+      }],
+    }), "STOP", 2, "tags");
+    expect(result.supplier).toBeNull();
+    expect(result).toMatchObject({
+      catalogTags: [{ en: "Massage Chair", fr: "Massage Chair", confidence: 0.97 }],
+      products: [{ tags: [{ en: "Massage Chair", fr: "Massage Chair", confidence: 0.97 }] }],
+    });
+  });
+
   it("accepts partial Prompt A supplier evidence", () => {
     const result = parseGeminiCatalogResponse(JSON.stringify({
       supplier: {
@@ -107,6 +134,21 @@ describe("Gemini whole-catalog analysis", () => {
       products: [],
     }), "STOP", 215, "supplier");
     expect(result.supplier?.name?.value).toBe("Partial Supplier");
+  });
+
+  it("preserves evidenced contact methods and other company details from selected pages", () => {
+    const contactMethods = [
+      { type: "email", label: "Sales email", value: { value: "sales@example.test", pageNumber: 1, excerpt: "sales@example.test" } },
+      { type: "whatsapp", label: "WhatsApp", value: { value: "+1 555 123", pageNumber: 10, excerpt: "WhatsApp +1 555 123" } },
+      { type: "wechat", label: "WeChat", value: { value: "company-id", pageNumber: 10, excerpt: "WeChat company-id" } },
+    ];
+    const additionalDetails = [{ label: "Registration", value: { value: "12345", pageNumber: 1, excerpt: "Registration 12345" } }];
+    const response = { supplier: { name: { value: "Example", pageNumber: 1, excerpt: "Example" }, contactMethods, additionalDetails } };
+    const result = parseGeminiCatalogResponse(JSON.stringify(response), "STOP", 10, "supplier");
+    expect(result.supplier).toMatchObject({ contactMethods, additionalDetails });
+    response.supplier.contactMethods[1]!.value.pageNumber = 5;
+    expect(() => parseGeminiCatalogResponse(JSON.stringify(response), "STOP", 10, "supplier"))
+      .toThrow(/source page that was not analyzed/);
   });
 
   it("does not validate irrelevant product fallback data for Prompt A", () => {
@@ -179,7 +221,9 @@ describe("Gemini whole-catalog analysis", () => {
       candidates: [{ finishReason: "STOP" }],
     });
     const pdf = Buffer.from("%PDF-1.4 test");
-    const result = await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(pdf, 2);
+    const result = await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
+      pdf, 2, "supplier",
+    );
     expect(result.products).toEqual([]);
     expect(mocks.upload).not.toHaveBeenCalled();
     expect(mocks.ocr).toHaveBeenCalled();
@@ -194,20 +238,71 @@ describe("Gemini whole-catalog analysis", () => {
       ]) })],
     }));
     expect(mocks.remove).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("private-tag-id");
+    expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("Existing tag");
   });
 
   it("waits for the uploaded PDF to become active", async () => {
     mocks.upload.mockResolvedValue({ name: "files/test", state: "PROCESSING" });
     mocks.get.mockResolvedValue({ name: "files/test", uri: "https://example.test/file", state: "ACTIVE" });
     mocks.generate.mockResolvedValue({ text: '{"products":[]}', candidates: [{ finishReason: "STOP" }] });
-    await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, [], "tags");
+    await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
+      Buffer.from("pdf"), 1, "tags",
+    );
     expect(mocks.get).toHaveBeenCalledWith({ name: "files/test" });
     expect(mocks.delay).toHaveBeenCalledWith(2000);
+    expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("Existing tag");
+    expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("Tag existant");
+    expect(JSON.stringify(mocks.generate.mock.calls)).toContain("Do not return tag IDs");
+  });
+
+  it("logs supplier preparation failures without the underlying message", async () => {
+    const log = { error: vi.fn() };
+    mocks.ocr.mockRejectedValue(new Error("private OCR text", { cause: { code: "ETIMEDOUT" } }));
+    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, log)(
+      Buffer.from("pdf"), 2, "supplier", "job-id",
+    )).rejects.toThrow("Gemini request failed");
+    expect(log.error).toHaveBeenCalledWith(
+      { extractionJobId: "job-id", stage: "supplier_prepare", errorName: "Error", code: "ETIMEDOUT" },
+      "Catalog analysis operation failed",
+    );
+    expect(JSON.stringify(log.error.mock.calls)).not.toContain("private OCR text");
+  });
+
+  it("logs safe transport diagnostics for failed uploads without exposing provider data", async () => {
+    const log = { error: vi.fn() };
+    mocks.upload.mockRejectedValue({
+      name: "private-name",
+      message: "private key and catalog",
+      status: 500,
+      cause: { name: "TypeError", code: "ECONNRESET", message: "private cause" },
+    });
+    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, log)(
+      Buffer.from("pdf"), 1, "tags", "job-id",
+    )).rejects.toThrow("Gemini request failed");
+    expect(log.error).toHaveBeenCalledWith(
+      { extractionJobId: "job-id", stage: "tags_upload", status: 500, errorName: "TypeError", code: "ECONNRESET" },
+      "Catalog analysis operation failed",
+    );
+    expect(JSON.stringify(log.error.mock.calls)).not.toContain("private");
+  });
+
+  it("logs the generation failure stage after provider retries", async () => {
+    const log = { error: vi.fn() };
+    mocks.generate.mockRejectedValue({ status: 503, message: "private provider message" });
+    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, log)(
+      Buffer.from("pdf"), 1, "tags", "job-id",
+    )).rejects.toThrow("Gemini is temporarily unavailable");
+    expect(log.error).toHaveBeenCalledTimes(1);
+    expect(log.error).toHaveBeenCalledWith(
+      { extractionJobId: "job-id", stage: "tags_generate", status: 503 },
+      "Catalog analysis operation failed",
+    );
   });
 
   it("retries 503 twice using the same uploaded file and reports exhaustion", async () => {
     mocks.generate.mockRejectedValue({ status: 503 });
-    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, [], "tags"))
+    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, "tags"))
       .rejects.toThrow("Gemini is temporarily unavailable");
     expect(mocks.generate).toHaveBeenCalledTimes(5);
     expect(mocks.upload).toHaveBeenCalledTimes(1);
@@ -218,20 +313,20 @@ describe("Gemini whole-catalog analysis", () => {
   it("surfaces deletion failure instead of saving results", async () => {
     mocks.generate.mockResolvedValue({ text: '{"products":[]}', candidates: [{ finishReason: "STOP" }] });
     mocks.remove.mockRejectedValue(new Error("secret"));
-    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, [], "tags"))
+    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, "tags"))
       .rejects.toThrow("Could not delete the temporary PDF");
   });
 
   it("reports Redis limiter failures when deleting the temporary PDF", async () => {
     mocks.generate.mockResolvedValue({ text: '{"products":[]}', candidates: [{ finishReason: "STOP" }] });
     mocks.remove.mockRejectedValue(new GeminiRateLimitError());
-    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, [], "tags"))
+    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, "tags"))
       .rejects.toThrow("Gemini request limiter is unavailable");
   });
 
   it.each([400, 401, 403, 404, 429])("does not retry HTTP %i", async (status) => {
     mocks.generate.mockRejectedValue({ status });
-    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, [], "tags")).rejects.toThrow();
+    await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(Buffer.from("pdf"), 1, "tags")).rejects.toThrow();
     expect(mocks.generate).toHaveBeenCalledTimes(1);
     expect(mocks.remove).toHaveBeenCalledTimes(1);
   });

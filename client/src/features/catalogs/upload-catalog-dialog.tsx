@@ -19,8 +19,7 @@ import { FormField } from "../../components/form-field";
 import { PdfFileField } from "../../components/pdf-file-field";
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { SelectField } from "../../components/select-field";
-import { CategoryEditor } from "../suppliers/category-editor";
-import { toCategoryInputs, type CategoryChip } from "../suppliers/category-chips";
+import { TagSelector } from "../../components/tag-selector";
 import { loadCatalogSuppliers } from "./supplier-picker";
 
 interface UploadCatalogDialogProps {
@@ -38,8 +37,9 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
   const [supplierId, setSupplierId] = useState<string | null>(null);
   const [addNewSupplier, setAddNewSupplier] = useState(false);
   const [newSupplierName, setNewSupplierName] = useState("");
-  const [categories, setCategories] = useState<CategoryChip[]>([]);
-  const [catalogCategories, setCatalogCategories] = useState<CategoryChip[]>([]);
+  const [supplierTags, setSupplierTags] = useState<string[]>([]);
+  const [catalogTags, setCatalogTags] = useState<string[]>([]);
+  const [creatingTag, setCreatingTag] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -51,6 +51,7 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitting || creatingTag) return;
     setError(null);
     if (!file) {
       setError(t("suppliers.choosePdf"));
@@ -68,17 +69,17 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
       if (addNewSupplier) {
         const created = await apiRequest<{ supplier: Supplier }>("POST", "/suppliers", {
           name: newSupplierName.trim(),
-          categories: toCategoryInputs(categories),
+          tags: supplierTags,
         });
         targetId = created.supplier.id;
-        await queryClient.invalidateQueries({ queryKey: ["categories"] });
+        await queryClient.invalidateQueries({ queryKey: ["suppliers"] });
       }
       const form = new FormData();
       form.append("file", file);
       if (name.trim()) form.append("name", name.trim());
       if (version.trim()) form.append("version", version.trim());
       if (targetId) form.append("supplierId", targetId);
-      form.append("categories", JSON.stringify(toCategoryInputs(catalogCategories)));
+      form.append("tags", JSON.stringify(catalogTags));
       await apiUpload("/catalogs", form);
       onUploaded();
     } catch (err) {
@@ -110,15 +111,17 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
                     onChange={setNewSupplierName}
                     required
                   />
-                  <CategoryEditor value={categories} onChange={setCategories} />
+                  <p>{t("catalogs.supplierTags")}</p>
+                  <TagSelector label={t("catalogs.supplierTags")} value={supplierTags} onChange={setSupplierTags} disabled={submitting || creatingTag} onCreatingChange={setCreatingTag} />
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={submitting || creatingTag}
                     onClick={() => {
                       setAddNewSupplier(false);
                       setNewSupplierName("");
-                      setCategories([]);
+                      setSupplierTags([]);
                     }}
                   >
                     {t("catalogs.existingSupplier")}
@@ -137,6 +140,7 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
                     type="button"
                     variant="link"
                     className="justify-start px-0 -mt-4"
+                    disabled={submitting || creatingTag}
                     onClick={() => setAddNewSupplier(true)}
                   >
                     {t("catalogs.addNewSupplier")}
@@ -150,14 +154,14 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
                 <FormField label={t("catalogs.versionOptional")} name="version" value={version} onChange={setVersion} />
               </div>
               <p>{t("catalogs.catalogCategories")}</p>
-              <CategoryEditor value={catalogCategories} onChange={setCatalogCategories} />
+              <TagSelector label={t("catalogs.catalogCategories")} value={catalogTags} onChange={setCatalogTags} disabled={submitting || creatingTag} onCreatingChange={setCreatingTag} />
             </FieldGroup>
           </ScrollArea>
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">{t("common.cancel")}</Button>
             </DialogClose>
-            <Button type="submit" disabled={submitting}>
+            <Button type="submit" disabled={submitting || creatingTag}>
               {submitting ? t("catalogs.uploading") : t("suppliers.upload")}
             </Button>
           </DialogFooter>

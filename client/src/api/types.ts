@@ -215,6 +215,7 @@ export interface CatalogExtractionJob {
 export interface CatalogExtraction {
   analysisStatus: CatalogAnalysisStatus;
   job: CatalogExtractionJob | null;
+  supplierJobId: string | null;
   matchingSupplier: { id: string; name: string } | null;
 }
 
@@ -243,6 +244,8 @@ export interface CatalogSupplierReview {
     website: SupplierFieldEvidence | null;
     email: SupplierFieldEvidence | null;
     phone: SupplierFieldEvidence | null;
+    contactMethods: { type: string; label: string; value: SupplierFieldEvidence }[];
+    additionalDetails: { label: string; value: SupplierFieldEvidence }[];
     contacts: { name: SupplierFieldEvidence; role: SupplierFieldEvidence | null }[];
   } | null;
   exactMatch: { id: string; name: string } | null;

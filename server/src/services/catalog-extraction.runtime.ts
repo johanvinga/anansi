@@ -65,7 +65,7 @@ export function createCatalogExtractionRuntime(
     log.error({ errorType: error.name }, "Gemini request limiter Redis error");
   });
   const limiter = createGeminiRequestLimiter(limiterRedis, config.geminiApiKey);
-  const analyzeCatalog = createGeminiCatalogAnalyzer(config.geminiApiKey, config.geminiModel, createLimitedGeminiFetch(limiter));
+  const analyzeCatalog = createGeminiCatalogAnalyzer(config.geminiApiKey, config.geminiModel, createLimitedGeminiFetch(limiter), log);
   const worker = new Worker<ExtractionPayload>(
     CATALOG_EXTRACTION_QUEUE,
     async (job) => {

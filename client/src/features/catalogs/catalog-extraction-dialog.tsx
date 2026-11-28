@@ -46,10 +46,11 @@ export function CatalogExtractionDialog({ catalog, isAdmin, onClose }: CatalogEx
   });
   const extraction = extractionQuery.data;
   const job = extraction?.job;
+  const supplierJobId = extraction?.supplierJobId;
   const supplierReviewQuery = useQuery({
-    queryKey: ["catalog-supplier-review", catalog.id, job?.jobId],
-    queryFn: () => apiRequest<CatalogSupplierReview>("GET", `/catalogs/${catalog.id}/extraction/${job!.jobId}/supplier-review`),
-    enabled: Boolean(job?.status === "processed" && job.prompt === "supplier"),
+    queryKey: ["catalog-supplier-review", catalog.id, supplierJobId],
+    queryFn: () => apiRequest<CatalogSupplierReview>("GET", `/catalogs/${catalog.id}/extraction/${supplierJobId}/supplier-review`),
+    enabled: Boolean(supplierJobId),
   });
   const tagReviewQuery = useQuery({
     queryKey: ["catalog-tag-review", catalog.id, job?.jobId],
@@ -154,6 +155,32 @@ export function CatalogExtractionDialog({ catalog, isAdmin, onClose }: CatalogEx
                           </div>
                         ) : null)}
                       </dl>
+                      {supplierReviewQuery.data.supplier.contactMethods.length > 0 ? (
+                        <div>
+                          <h4 className="font-medium">{t("catalogs.detectedContactMethods")}</h4>
+                          {supplierReviewQuery.data.supplier.contactMethods.map((method, index) => (
+                            <div key={`${method.type}-${method.value.pageNumber}-${index}`} className="text-sm">
+                              <p>{method.label}: {method.value.value}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {t("catalogs.sourcePage")} {method.value.pageNumber}: {method.value.excerpt}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      {supplierReviewQuery.data.supplier.additionalDetails.length > 0 ? (
+                        <div>
+                          <h4 className="font-medium">{t("catalogs.additionalCompanyDetails")}</h4>
+                          {supplierReviewQuery.data.supplier.additionalDetails.map((detail, index) => (
+                            <div key={`${detail.label}-${detail.value.pageNumber}-${index}`} className="text-sm">
+                              <p>{detail.label}: {detail.value.value}</p>
+                              <p className="text-xs text-muted-foreground">
+                                {t("catalogs.sourcePage")} {detail.value.pageNumber}: {detail.value.excerpt}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
                     </section>
                   ) : null}
 

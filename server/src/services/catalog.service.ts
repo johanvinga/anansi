@@ -564,6 +564,7 @@ export async function getCatalogExtraction(
 ): Promise<{
   analysisStatus: CatalogAnalysisStatus;
   job: CatalogExtractionJobDto | null;
+  supplierJobId: string | null;
   matchingSupplier: { id: string; name: string } | null;
 }> {
   const catalog = await db.catalog.findUnique({
@@ -578,6 +579,11 @@ export async function getCatalogExtraction(
   entityId: catalogId,
   });
   const job = catalog.extractionJobs[0];
+  const supplierJob = await db.catalogExtractionJob.findFirst({
+    where: { catalogId, prompt: "supplier" },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, status: true },
+  });
   const results = job?.results;
   const suggestion = results && typeof results === "object" && !Array.isArray(results)
     ? results.supplier
@@ -591,7 +597,12 @@ export async function getCatalogExtraction(
       select: { id: true, name: true },
     })
     : null;
-  return { analysisStatus: catalog.analysisStatus, job: job ? toExtractionJobDto(job) : null, matchingSupplier };
+  return {
+    analysisStatus: catalog.analysisStatus,
+    job: job ? toExtractionJobDto(job) : null,
+    supplierJobId: supplierJob?.status === "processed" ? supplierJob.id : null,
+    matchingSupplier,
+  };
 }
 
 export async function prepareCatalogImage(
