@@ -326,6 +326,9 @@
   "catalogs": {
     "workspaceTitle": "Espace de travail du catalogue",
     "back": "Retour",
+    "previousCatalog": "Catalogue précédent : {{name}}",
+    "nextCatalog": "Catalogue suivant : {{name}}",
+    "catalogPosition": "{{current}} sur {{total}}",
     "openWorkspace": "Ouvrir l’espace de travail",
     "openPdfInNewTab": "Ouvrir le PDF dans un nouvel onglet",
     "browserPdfHint": "Utilisez les contrôles PDF du navigateur pour parcourir le catalogue.",

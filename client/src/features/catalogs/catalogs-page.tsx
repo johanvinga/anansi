@@ -2,7 +2,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { BookOpen, Download, Eye, MoreHorizontal, Pencil, Pin, ScanSearch, Sparkles, Trash2 } from "lucide-react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiRequest, errorMessage } from "../../api/client";
 import { loadSettings } from "../../api/settings";
 import { localize } from "../../api/translations";
-import type { CatalogAnalysisStatus, CatalogWithSupplier, Page } from "../../api/types";
+import type { CatalogAnalysisStatus, CatalogWithSupplier } from "../../api/types";
 import { useAuth } from "../../auth/auth-state";
 import { ErrorAlert, SuccessAlert } from "../../components/error-alert";
 import { BulkDeleteControls, BulkSelectItem, BulkSelectPage } from "../../components/bulk-delete";
@@ -27,6 +27,7 @@ import { PaginationControls } from "../../components/pagination-controls";
 import { SearchForm } from "../../components/search-form";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
+import { catalogListKey, loadCatalogList } from "./catalog-list";
 import { UploadCatalogDialog } from "./upload-catalog-dialog";
 import { CatalogExtractionDialog } from "./catalog-extraction-dialog";
 import { CatalogEditDialog } from "./catalog-edit-dialog";
@@ -65,6 +66,7 @@ function CatalogActions({
 }: CatalogActionsProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { search: listSearch } = useLocation();
   const analyzing = catalog.analysisStatus === "queued" || catalog.analysisStatus === "processing";
 
   return (
@@ -88,7 +90,7 @@ function CatalogActions({
       <IconAction
         label={t("catalogs.viewCatalog", { name: catalog.name })}
         icon={Eye}
-        onClick={() => navigate(`/catalogs/${catalog.id}/workspace`)}
+        onClick={() => navigate(`/catalogs/${catalog.id}/workspace${listSearch}`)}
       />
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -158,15 +160,11 @@ export function CatalogsPage() {
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: loadSettings });
   const analysisEnabled = settingsQuery.data?.catalogExtractionEnabled === true;
   const showAnalysisStatus = analysisEnabled || Boolean(status);
-  async function loadCatalogs(targetPage: number, size: number) {
-    const params = new URLSearchParams({ page: String(targetPage), pageSize: String(size) });
-    if (search) params.set("q", search);
-    if (status) params.set("status", status);
-    for (const id of categoryIds) params.append("tag", id);
-    return apiRequest<Page<CatalogWithSupplier>>("GET", `/catalogs?${params.toString()}`);
+  function loadCatalogs(targetPage: number, size: number) {
+    return loadCatalogList({ page: targetPage, pageSize: size, search, status, categoryIds });
   }
   const catalogsQuery = useQuery({
-    queryKey: ["catalogs", "all", { page, pageSize, search, categoryIds, status }],
+    queryKey: catalogListKey({ page, pageSize, search, status, categoryIds }),
     queryFn: () => loadCatalogs(page, pageSize),
     placeholderData: keepPreviousData,
     // Keep the list fresh while analysis jobs fill in suppliers and tags.

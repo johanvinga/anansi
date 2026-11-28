@@ -326,6 +326,9 @@
   "catalogs": {
     "workspaceTitle": "Catalog workspace",
     "back": "Back",
+    "previousCatalog": "Previous catalog: {{name}}",
+    "nextCatalog": "Next catalog: {{name}}",
+    "catalogPosition": "{{current}} of {{total}}",
     "openWorkspace": "Open workspace",
     "openPdfInNewTab": "Open PDF in new tab",
     "browserPdfHint": "Use your browser PDF controls to navigate the catalog.",
