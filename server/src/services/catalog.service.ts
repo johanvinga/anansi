@@ -14,7 +14,7 @@ import {
   type AuditRequestContext,
 } from "./audit.service.js";
 import { removeStoredFiles, type AssetDeps, type UploadedFile } from "./asset.service.js";
-import { queueStoredFileRemoval } from "./stored-file-cleanup.js";
+import { processQueuedStoredFile, queueStoredFileRemoval } from "./stored-file-cleanup.js";
 import { listPinnedFirst, matchingPinnedOrder, type PinnedFirstSource } from "./pinned-first.js";
 import { readPrivateImage } from "../lib/read-private-image.js";
 import { resolveTagIds } from "./tag.service.js";
@@ -462,6 +462,10 @@ export async function uploadCatalog(
   const storageKey = idempotencyKey
     ? `catalogs/${storageUuid(uploaderId!, idempotencyKey, requestHash!)}.pdf`
     : `catalogs/${randomUUID()}.pdf`;
+  // An idempotent re-upload can reuse a deleted catalog's key; finish its cleanup first.
+  if (idempotencyKey && !await processQueuedStoredFile(deps.db, deps.storage, storageKey, deps.log)) {
+    throw new AppError(503, "STORAGE_UNAVAILABLE", "Previous catalog file cleanup is pending. Try again later.");
+  }
   let fileMayBelongToConcurrentRequest = false;
   try {
     if (!idempotencyKey || !await deps.storage.exists(storageKey)) {
@@ -745,7 +749,7 @@ export async function deleteCatalog(
   deps: Pick<AssetDeps, "db" | "storage"> & { log: { warn(details: object, message: string): void } },
   request: AuditRequestContext,
   catalogId: string,
-): Promise<void> {
+): Promise<{ cleanupPending: boolean }> {
   const storageKey = await deps.db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${catalogId}::uuid FOR UPDATE`;
     const existing = await tx.catalog.findUnique({ where: { id: catalogId } });
@@ -754,6 +758,7 @@ export async function deleteCatalog(
       where: { job: { catalogId } }, select: { storageKey: true },
     });
     for (const image of images) await queueStoredFileRemoval(tx, image.storageKey);
+    await queueStoredFileRemoval(tx, existing.storageKey);
 
     await tx.pinnedItem.deleteMany({ where: { itemType: "catalog", itemId: catalogId } });
     await tx.sharedItem.deleteMany({ where: { itemType: "catalog", itemId: catalogId } });
@@ -768,7 +773,12 @@ export async function deleteCatalog(
     return existing.storageKey;
   });
 
-  await removeStoredFiles(deps.storage, [storageKey], deps.log);
+  try {
+    return { cleanupPending: !await processQueuedStoredFile(deps.db, deps.storage, storageKey, deps.log) };
+  } catch (error) {
+    deps.log.warn({ errorType: error instanceof Error ? error.name : "Unknown" }, "Stored file cleanup could not start; retry scheduled");
+    return { cleanupPending: true };
+  }
 }
 
 /** Audits the download before the stream is returned (FR-AUD-01). */

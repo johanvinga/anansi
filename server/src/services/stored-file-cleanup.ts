@@ -1,11 +1,16 @@
 import { randomUUID } from "node:crypto";
-import type { FastifyBaseLogger } from "fastify";
 import type { Database } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
 
 const STAGING_LEASE_MS = 24 * 60 * 60 * 1000;
 const RETRY_DELAY_MS = 5 * 60 * 1000;
+const CLEANUP_TRANSACTION_TIMEOUT_MS = 120_000;
+const CLEANUP_REQUEST_TIMEOUT_MS = 90_000;
+
+interface CleanupLog {
+  warn(details: object, message: string): void;
+}
 
 export async function stageImage(db: Database, storage: AssetStorage, buffer: Buffer, mimeType: string): Promise<string> {
   const key = `images/${randomUUID()}`;
@@ -37,7 +42,55 @@ export async function queueStoredFileRemoval(tx: Prisma.TransactionClient, key: 
   });
 }
 
-export async function processStoredFileCleanup(db: Database, storage: AssetStorage, log: FastifyBaseLogger): Promise<void> {
+async function removeQueuedFile(
+  tx: Prisma.TransactionClient,
+  storage: AssetStorage,
+  key: string,
+  log: CleanupLog,
+): Promise<boolean> {
+  const catalog = await tx.catalog.findUnique({ where: { storageKey: key }, select: { id: true } });
+  const asset = catalog ? null : await tx.supplierAsset.findUnique({ where: { storageKey: key }, select: { id: true } });
+  if (catalog || asset) {
+    log.warn({}, "Stored file is still referenced; cleanup deferred");
+    await tx.storedFileCleanup.update({
+      where: { storageKey: key },
+      data: { availableAt: new Date(Date.now() + RETRY_DELAY_MS) },
+    });
+    return false;
+  }
+  try {
+    await storage.remove(key, { signal: AbortSignal.timeout(CLEANUP_REQUEST_TIMEOUT_MS) });
+  } catch (error) {
+    log.warn({ errorType: error instanceof Error ? error.name : "Unknown" }, "Stored file cleanup failed; retry scheduled");
+    await tx.storedFileCleanup.update({
+      where: { storageKey: key },
+      data: { availableAt: new Date(Date.now() + RETRY_DELAY_MS) },
+    });
+    return false;
+  }
+  await tx.storedFileCleanup.delete({ where: { storageKey: key } });
+  return true;
+}
+
+export async function processQueuedStoredFile(
+  db: Database,
+  storage: AssetStorage,
+  key: string,
+  log: CleanupLog,
+): Promise<boolean> {
+  return db.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ storage_key: string }[]>`
+      SELECT storage_key FROM stored_file_cleanup
+      WHERE storage_key = ${key}
+      FOR UPDATE SKIP LOCKED`;
+    if (!rows[0]) {
+      return !await tx.storedFileCleanup.findUnique({ where: { storageKey: key }, select: { storageKey: true } });
+    }
+    return removeQueuedFile(tx, storage, key, log);
+  }, { timeout: CLEANUP_TRANSACTION_TIMEOUT_MS });
+}
+
+export async function processStoredFileCleanup(db: Database, storage: AssetStorage, log: CleanupLog): Promise<void> {
   for (let count = 0; count < 50; count++) {
     const found = await db.$transaction(async (tx) => {
       const rows = await tx.$queryRaw<{ storage_key: string }[]>`
@@ -47,18 +100,9 @@ export async function processStoredFileCleanup(db: Database, storage: AssetStora
         FOR UPDATE SKIP LOCKED LIMIT 1`;
       const row = rows[0];
       if (!row) return false;
-      try {
-        await storage.remove(row.storage_key);
-        await tx.storedFileCleanup.delete({ where: { storageKey: row.storage_key } });
-      } catch (error) {
-        log.error({ errorType: error instanceof Error ? error.name : "Unknown" }, "Stored image cleanup failed; retry scheduled");
-        await tx.storedFileCleanup.update({
-          where: { storageKey: row.storage_key },
-          data: { availableAt: new Date(Date.now() + RETRY_DELAY_MS) },
-        });
-      }
+      await removeQueuedFile(tx, storage, row.storage_key, log);
       return true;
-    });
+    }, { timeout: CLEANUP_TRANSACTION_TIMEOUT_MS });
     if (!found) break;
   }
 }

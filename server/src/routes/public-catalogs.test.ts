@@ -8,6 +8,7 @@ import { buildApp } from "../app.js";
 import type { Database } from "../db.js";
 import { createLocalAssetStorage } from "../lib/asset-storage.js";
 import { hashPassword } from "../lib/password.js";
+import { deleteCatalog, uploadCatalog } from "../services/catalog.service.js";
 import {
   ADMIN,
   READER,
@@ -110,6 +111,38 @@ describe("public catalog upload", () => {
     expect(await db.catalog.count()).toBe(1);
     expect(await db.auditLog.count({ where: { action: "CATALOG_UPLOAD" } })).toBe(1);
     expect(await readdir(path.join(uploadDir, "catalogs"))).toHaveLength(1);
+  });
+
+  it("finishes pending file cleanup before reusing a deleted catalog's idempotency key", async () => {
+    const key = "v1-reupload-after-delete";
+    const first = await upload().set("Idempotency-Key", key);
+    const original = await db.catalog.findUniqueOrThrow({ where: { id: first.body.catalog.id } });
+    const localStorage = createLocalAssetStorage(uploadDir);
+    const broken = { ...localStorage, async remove() { throw new Error("storage unavailable"); } };
+    const result = await deleteCatalog(
+      { db, storage: broken, log: app.log },
+      { requestId: "test-delete", ipAddress: null, actor: { userId: null, email: "system:test" } },
+      original.id,
+    );
+    expect(result.cleanupPending).toBe(true);
+
+    const user = await db.user.findUniqueOrThrow({ where: { email: ADMIN.email } });
+    await expect(uploadCatalog(
+      { db, storage: broken, log: app.log },
+      { requestId: "test-upload", ipAddress: null, actor: { userId: user.id, email: user.email } },
+      null,
+      { buffer: PDF, originalFileName: "spring prices.PDF", mimeType: "application/pdf" },
+      {},
+      { idempotencyKey: key },
+    )).rejects.toMatchObject({ statusCode: 503, code: "STORAGE_UNAVAILABLE" });
+    expect(await db.storedFileCleanup.findUnique({ where: { storageKey: original.storageKey } })).not.toBeNull();
+
+    const second = await upload().set("Idempotency-Key", key);
+    expect(second.status).toBe(201);
+    const replacement = await db.catalog.findUniqueOrThrow({ where: { id: second.body.catalog.id } });
+    expect(replacement.storageKey).toBe(original.storageKey);
+    expect(await localStorage.exists(replacement.storageKey)).toBe(true);
+    expect(await db.storedFileCleanup.findUnique({ where: { storageKey: replacement.storageKey } })).toBeNull();
   });
 
   it("validates idempotency keys before creating a catalog", async () => {

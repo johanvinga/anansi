@@ -3,9 +3,11 @@ import { randomUUID } from "node:crypto";
 import { parseArgs } from "node:util";
 import { loadConfig } from "../config.js";
 import { createDatabase } from "../db.js";
-import { createLocalAssetStorage } from "../lib/asset-storage.js";
+import { createLocalAssetStorage, isCatalogStorageKey } from "../lib/asset-storage.js";
 import { createR2AssetStorage } from "../lib/r2-asset-storage.js";
 import { dedupeCatalogs } from "../services/catalog-dedupe.service.js";
+import { findCatalogOrphans } from "../services/catalog-orphans.js";
+import { processQueuedStoredFile } from "../services/stored-file-cleanup.js";
 
 /**
  * Finds catalogs whose PDF files are byte-for-byte identical (SHA-256), keeps the copy with the most data,
@@ -27,19 +29,46 @@ async function main(): Promise<void> {
   const limit = parseLimit(values.limit);
 
   const config = loadConfig();
-  const storage = config.storageBackend === "r2"
+  const r2Storage = config.storageBackend === "r2"
     ? createR2AssetStorage({
         endpoint: config.r2Endpoint,
         accessKeyId: config.r2AccessKeyId,
         secretAccessKey: config.r2SecretAccessKey,
         bucket: config.r2Bucket,
       })
-    : createLocalAssetStorage(config.uploadDir);
+    : null;
+  const storage = r2Storage ?? createLocalAssetStorage(config.uploadDir);
+  const log = { warn: (details: object, message: string) => console.warn(message, details) };
 
   const db = createDatabase(config.databaseUrl);
   try {
+    async function pendingCatalogFiles() {
+      const entries = await db.storedFileCleanup.findMany({ select: { storageKey: true } });
+      return entries.map((entry) => entry.storageKey).filter(isCatalogStorageKey);
+    }
+
+    async function reportR2Orphans(stage: "before" | "after") {
+      if (!r2Storage) return null;
+      const inventory = await findCatalogOrphans(db, r2Storage.listCatalogKeys());
+      for (const candidate of inventory.candidates) {
+        console.log(`potential R2 orphan${candidate.cleanupPending ? " (cleanup pending)" : ""}: ${candidate.key}`);
+      }
+      console.log(
+        `R2 inventory (${stage}): ${inventory.candidates.length} potential orphan(s), ` +
+        `${inventory.pending.length} catalog file cleanup(s) pending. ` +
+        "Uploads in progress may appear as orphans; verify before removing anything.",
+      );
+      return inventory;
+    }
+
+    let inventory = await reportR2Orphans("before");
+    if (apply) {
+      for (const key of await pendingCatalogFiles()) {
+        await processQueuedStoredFile(db, storage, key, log);
+      }
+    }
     const report = await dedupeCatalogs(
-      { db, storage, log: { warn: (details, message) => console.warn(message, details) } },
+      { db, storage, log },
       {
         requestId: `dedupe-${randomUUID()}`,
         ipAddress: null,
@@ -61,10 +90,16 @@ async function main(): Promise<void> {
     const count = (outcome: string) => duplicates.filter((duplicate) => duplicate.outcome === outcome).length;
     console.log(
       `${apply ? "" : "Dry run: "}${report.groups.length} duplicate group(s), ${duplicates.length} duplicate catalog(s): ` +
-        `${apply ? `${count("deleted")} deleted, ${count("failed")} failed` : "none deleted (use --apply to delete)"}, ` +
+        `${apply ? `${count("deleted")} deleted, ${count("cleanup-pending")} cleanup pending, ${count("failed")} failed` : "none deleted (use --apply to delete)"}, ` +
         `${report.unreadable.length} unreadable.`,
     );
-    if (count("failed") > 0) process.exitCode = 1;
+    if (apply && r2Storage) inventory = await reportR2Orphans("after");
+    const pending = await pendingCatalogFiles();
+    for (const key of pending) console.log(`catalog file cleanup pending: ${key}`);
+    if (count("failed") > 0 || (apply && (
+      count("cleanup-pending") > 0 || report.unreadable.length > 0 || pending.length > 0 ||
+      (inventory !== null && inventory.candidates.length > 0)
+    ))) process.exitCode = 1;
   } finally {
     await db.$disconnect();
   }

@@ -196,7 +196,7 @@ export async function buildApp(config: AppConfig, options: BuildAppOptions = {})
   const cleanup = () => {
     if (cleanupRunning) return;
     cleanupRunning = processStoredFileCleanup(db, storage, app.log).catch((error: unknown) => {
-      app.log.error({ errorType: error instanceof Error ? error.name : "Unknown" }, "Stored image cleanup worker failed");
+      app.log.error({ errorType: error instanceof Error ? error.name : "Unknown" }, "Stored file cleanup worker failed");
     }).finally(() => {
       cleanupRunning = undefined;
     });

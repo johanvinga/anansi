@@ -56,7 +56,7 @@ Run from the repository root unless noted.
 | Apply migrations (deploy) | `cd server && npm run db:deploy` |
 | Create first admin | `cd server && npm run seed:admin -- <email> <password>` (or set `SEED_ADMIN_PASSWORD`) |
 | Reset catalog extraction queue | `cd server && npm run reset:extraction-queue` (add `-- --include-failed` to also clear failed jobs); stop the API first |
-| Delete duplicate catalog PDFs (identical SHA-256) | `cd server && npm run dedupe:catalogs -- [--apply] [--limit N]` (dry run unless `--apply`; keeps the copy with the most data and merges tags, supplier, products, pins and shares into it) |
+| Delete duplicate catalog PDFs (identical SHA-256) | `cd server && npm run dedupe:catalogs -- [--apply] [--limit N]` (dry run unless `--apply`; review the warnings below first) |
 | Queue supplier/tag analysis for catalogs missing them | `cd server && npm run populate:catalogs -- [--dry-run] [--limit N]` (needs `CATALOG_EXTRACTION_ENABLED=true` and Redis; the API server processes the jobs) |
 | Retry latest catalog analyses failed by Gemini quota | `cd server && npm run retry:quota-catalogs -- [--apply]` (dry run unless `--apply`) |
 | Diagnose catalog analysis failures | `journalctl -u supplier-app --since "2 hours ago" --no-pager -o cat` (look for `Catalog analysis operation failed`; logs include job ID, stage and recognized status/error codes, never provider messages or PDF contents) |
@@ -67,6 +67,15 @@ Run from the repository root unless noted.
 | Server lint | `cd server && npm run lint` |
 | Client build (includes typecheck) | `cd client && npm run build` |
 | Client lint | `cd client && npm run lint` |
+
+Catalog deduplication groups identical PDF bytes even across suppliers. It keeps the richest copy,
+merges tags, product references, pins and shares, and fills a missing supplier; conflicting
+suppliers and duplicate analysis results are not merged. Review the dry run and back up data
+before applying. On R2 the command needs bucket-list permission and reports potential catalog
+orphans, including legacy PDF keys; uploads in progress can appear in the report. It never
+deletes untracked objects. Failed catalog file removals stay in the cleanup queue for the API
+worker to retry; another `--apply` also retries pending catalog removals. An apply exits nonzero
+if deletions fail, files are unreadable, cleanup is pending, or potential R2 orphans remain.
 
 Before committing, run the typecheck, lint, and test commands for the packages you changed.
 
