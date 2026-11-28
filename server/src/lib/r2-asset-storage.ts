@@ -2,12 +2,13 @@
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
 import { PassThrough, Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { assertValidStorageKey, type AssetStorage } from "./asset-storage.js";
+import { assertValidStorageKey, isCatalogStorageKey, type AssetStorage } from "./asset-storage.js";
 
 export interface R2StorageConfig {
   endpoint: string;
@@ -24,6 +25,10 @@ export interface R2StorageConfig {
  */
 export type R2CommandSender = Pick<S3Client, "send">;
 
+export interface R2AssetStorage extends AssetStorage {
+  listCatalogKeys(): AsyncIterable<string>;
+}
+
 /**
  * Cloudflare R2 storage backend (FR-AST-09). Speaks the S3 API through the AWS SDK.
  * The bucket stays private: files are only served through authenticated, audited API downloads.
@@ -38,10 +43,32 @@ export function createR2AssetStorage(
       secretAccessKey: config.secretAccessKey,
     },
   }),
-): AssetStorage {
+): R2AssetStorage {
   const bucket = config.bucket;
 
   return {
+    async *listCatalogKeys() {
+      let continuationToken: string | undefined;
+      const seenTokens = new Set<string>();
+      do {
+        const page = await client.send(new ListObjectsV2Command({
+          Bucket: bucket,
+          ContinuationToken: continuationToken,
+        }));
+        for (const object of page.Contents ?? []) {
+          if (!object.Key) throw new Error("R2 object listing returned an object without a key.");
+          if (isCatalogStorageKey(object.Key)) yield object.Key;
+        }
+        if (page.IsTruncated === undefined) throw new Error("R2 object listing omitted its completion status.");
+        if (!page.IsTruncated) break;
+        if (!page.NextContinuationToken || seenTokens.has(page.NextContinuationToken)) {
+          throw new Error("R2 object listing did not provide a valid continuation token.");
+        }
+        continuationToken = page.NextContinuationToken;
+        seenTokens.add(continuationToken);
+      } while (true);
+    },
+
     async save(key, data, mimeType = "application/octet-stream") {
       assertValidStorageKey(key);
       // Fail instead of silently overwriting an existing object, mirroring the local
@@ -98,9 +125,12 @@ export function createR2AssetStorage(
       return output;
     },
 
-    async remove(key) {
+    async remove(key, options) {
       assertValidStorageKey(key);
-      await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: key }));
+      await client.send(
+        new DeleteObjectCommand({ Bucket: bucket, Key: key }),
+        options ? { abortSignal: options.signal } : undefined,
+      );
     },
   };
 }

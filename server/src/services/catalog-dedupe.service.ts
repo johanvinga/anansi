@@ -10,7 +10,7 @@ export interface DedupeDeps {
   log: { warn(details: object, message: string): void };
 }
 
-export type DuplicateOutcome = "would-delete" | "deleted" | "failed";
+export type DuplicateOutcome = "would-delete" | "deleted" | "cleanup-pending" | "failed";
 
 export interface DuplicateCatalog {
   id: string;
@@ -199,8 +199,8 @@ export async function dedupeCatalogs(
     for (const duplicate of group.duplicates) {
       try {
         await mergeInto(deps.db, request, group.keep.id, duplicate.id);
-        await deleteCatalog(deps, request, duplicate.id);
-        duplicate.outcome = "deleted";
+        const { cleanupPending } = await deleteCatalog(deps, request, duplicate.id);
+        duplicate.outcome = cleanupPending ? "cleanup-pending" : "deleted";
       } catch (error) {
         deps.log.warn(
           { catalogId: duplicate.id, errorName: error instanceof Error ? error.name : "UnknownError" },

@@ -3,6 +3,7 @@ import {
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import { describe, expect, it } from "vitest";
@@ -22,13 +23,20 @@ function fakeClient(options: {
   headResponse?: object;
   getResponse?: { Body?: unknown };
   deleteResponse?: object;
+  listPages?: { Contents?: { Key?: string }[]; IsTruncated?: boolean; NextContinuationToken?: string }[];
   error?: Error;
-} = {}): { client: Parameters<typeof createR2AssetStorage>[1]; calls: string[]; puts: PutObjectCommand[] } {
+} = {}): { client: Parameters<typeof createR2AssetStorage>[1]; calls: string[]; puts: PutObjectCommand[]; deleteSignals: (AbortSignal | undefined)[] } {
   const calls: string[] = [];
   const puts: PutObjectCommand[] = [];
+  const deleteSignals: (AbortSignal | undefined)[] = [];
   const client = {
-    async send(command: unknown) {
+    async send(command: unknown, requestOptions?: { abortSignal?: AbortSignal }) {
       const Key = (command as { input: { Key: string } }).input.Key;
+      if (command instanceof ListObjectsV2Command) {
+        calls.push(`list:${command.input.ContinuationToken ?? ""}`);
+        if (options.error) throw options.error;
+        return options.listPages?.shift() ?? {};
+      }
       if (command instanceof PutObjectCommand) {
         puts.push(command);
         calls.push(`put:${Key}`);
@@ -47,13 +55,14 @@ function fakeClient(options: {
       }
       if (command instanceof DeleteObjectCommand) {
         calls.push(`delete:${Key}`);
+        deleteSignals.push(requestOptions?.abortSignal);
         if (options.error) throw options.error;
         return options.deleteResponse ?? {};
       }
       throw new Error("Unexpected command type");
     },
   };
-  return { client, calls, puts };
+  return { client, calls, puts, deleteSignals };
 }
 
 /** SDK-style error ({ name, message }). */
@@ -157,9 +166,37 @@ describe("createR2AssetStorage (FR-AST-09)", () => {
   });
 
   it("removes objects", async () => {
-    const { client, calls } = fakeClient();
+    const { client, calls, deleteSignals } = fakeClient();
     const storage = createR2AssetStorage(config, client);
-    await storage.remove(VALID_KEY);
+    const controller = new AbortController();
+    await storage.remove(VALID_KEY, { signal: controller.signal });
     expect(calls).toEqual([`delete:${VALID_KEY}`]);
+    expect(deleteSignals).toEqual([controller.signal]);
+  });
+
+  it("lists generated catalog keys across all R2 pages, including legacy keys", async () => {
+    const { client, calls } = fakeClient({ listPages: [
+      { Contents: [{ Key: `catalogs/${VALID_KEY}` }, { Key: `assets/${VALID_KEY.slice(0, -4)}` }], IsTruncated: true, NextContinuationToken: "next" },
+      { Contents: [{ Key: VALID_KEY }, { Key: "other/file.pdf" }], IsTruncated: false },
+    ] });
+    const keys: string[] = [];
+    for await (const key of createR2AssetStorage(config, client).listCatalogKeys()) keys.push(key);
+    expect(keys).toEqual([`catalogs/${VALID_KEY}`, VALID_KEY]);
+    expect(calls).toEqual(["list:", "list:next"]);
+  });
+
+  it("fails explicitly when an R2 listing is incomplete or inaccessible", async () => {
+    const incomplete = createR2AssetStorage(config, fakeClient({ listPages: [{ IsTruncated: true }] }).client);
+    await expect(async () => {
+      for await (const _key of incomplete.listCatalogKeys()) { /* drain */ }
+    }).rejects.toThrow(/continuation token/);
+    const missingStatus = createR2AssetStorage(config, fakeClient({ listPages: [{}] }).client);
+    await expect(async () => {
+      for await (const _key of missingStatus.listCatalogKeys()) { /* drain */ }
+    }).rejects.toThrow(/completion status/);
+    const denied = createR2AssetStorage(config, fakeClient({ error: sdkError("AccessDenied", "denied") }).client);
+    await expect(async () => {
+      for await (const _key of denied.listCatalogKeys()) { /* drain */ }
+    }).rejects.toMatchObject({ name: "AccessDenied" });
   });
 });
