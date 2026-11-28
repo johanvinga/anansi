@@ -20,6 +20,7 @@ import { UsersPage } from "./features/users/users-page";
 import { AppShell } from "./layout/app-shell";
 import { DashboardPage } from "./features/dashboard/dashboard-page";
 import { TagsPage } from "./features/tags/tags-page";
+import { CategoriesPage } from "./features/categories/categories-page";
 
 export function App() {
   const { t } = useTranslation();
@@ -88,6 +89,8 @@ export function App() {
         <Route path="products/:productId" element={<ProductsPage />} />
         <Route path="catalogs" element={<CatalogsPage />} />
         <Route path="catalogs/:catalogId/workspace" element={<CatalogWorkspace />} />
+        <Route path="categories" element={<CategoriesPage />} />
+        <Route path="categories/:categoryId" element={<CategoriesPage />} />
         <Route path="tags" element={<TagsPage isAdmin={isAdmin} />} />
         <Route path="attribute-sets" element={<AttributeSetsPage />} />
         <Route path="attribute-sets/:attributeSetId" element={<AttributeSetBuilderPage />} />

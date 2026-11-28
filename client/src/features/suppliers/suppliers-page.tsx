@@ -102,11 +102,11 @@ export function SuppliersPage() {
         <Table aria-label={t("suppliers.title")}>
           <TableHeader className="bg-muted/50">
             <TableRow>
-              {isAdmin ? <TableHead className="w-10 pl-4"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
+              {isAdmin ? <TableHead className="hidden w-10 pl-4 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
               <TableHead className="pl-4">{t("suppliers.name")}</TableHead>
-              <TableHead>{t("suppliers.city")}</TableHead>
-              <TableHead>{t("suppliers.country")}</TableHead>
-              <TableHead>{t("suppliers.categoriesLabel")}</TableHead>
+              <TableHead className="hidden md:table-cell">{t("suppliers.city")}</TableHead>
+              <TableHead className="hidden md:table-cell">{t("suppliers.country")}</TableHead>
+              <TableHead className="hidden md:table-cell">{t("suppliers.categoriesLabel")}</TableHead>
               <TableHead className="pr-4 text-right">{t("suppliers.actions")}</TableHead>
             </TableRow>
           </TableHeader>
@@ -114,15 +114,15 @@ export function SuppliersPage() {
             {result && result.items.length === 0 ? <TableEmptyRow colSpan={isAdmin ? 6 : 5} message={t("suppliers.noSuppliers")} /> : null}
             {result?.items.map((supplier) => (
               <TableRow key={supplier.id}>
-                {isAdmin ? <TableCell className="pl-4"><BulkSelectItem item={{ id: supplier.id, label: supplier.name }} selection={bulk} /></TableCell> : null}
+                {isAdmin ? <TableCell className="hidden pl-4 md:table-cell"><BulkSelectItem item={{ id: supplier.id, label: supplier.name }} selection={bulk} /></TableCell> : null}
                 <TableCell className="pl-4 font-medium">
                   <Link to={`/suppliers/${supplier.id}`} className="hover:underline">
                     {supplier.name}
                   </Link>
                 </TableCell>
-                <TableCell>{supplier.city ?? "—"}</TableCell>
-                <TableCell>{supplier.country ?? "—"}</TableCell>
-                <TableCell>
+                <TableCell className="hidden md:table-cell">{supplier.city ?? "—"}</TableCell>
+                <TableCell className="hidden md:table-cell">{supplier.country ?? "—"}</TableCell>
+                <TableCell className="hidden md:table-cell">
                   {supplier.tags.length === 0 ? (
                     "—"
                   ) : (

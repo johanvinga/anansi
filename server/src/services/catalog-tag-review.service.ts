@@ -134,7 +134,7 @@ export async function applyCatalogTagReview(
 
     const ensureTag = async (tag: { en: string; fr: string }): Promise<string> => {
       const nameKey = nameKeyOf(tag.en);
-      const existing = await tx.tag.findUnique({ where: { nameKey } });
+      const existing = await tx.tag.findFirst({ where: { parentId: null, nameKey, isArchived: false } });
       if (existing) return existing.id;
       const created = await tx.tag.create({
         data: { nameEn: tag.en.trim(), nameFr: tag.fr.trim() || tag.en.trim(), nameKey },

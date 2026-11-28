@@ -43,7 +43,8 @@
     "catalogs": "Catalogues",
     "attributeSets": "Attributs",
     "categories": "Catégories",
-    "tags": "Catégories",
+    "tags": "Étiquettes",
+    "users": "Utilisateurs",
     "auditLog": "Journal d'audit",
     "myAccount": "Mon compte",
     "catalog": "Catalogue",
@@ -52,6 +53,17 @@
     "headerTitle": "Gestion des fournisseurs et des produits",
     "appTagline": "Produits et catalogues",
     "home": "Accueil"
+  },
+  "tags": {
+    "title": "Étiquettes",
+    "create": "Créer une étiquette",
+    "createTitle": "Créer une étiquette",
+    "name": "Étiquette",
+    "status": "Statut",
+    "active": "Actif",
+    "archived": "Archivé",
+    "englishName": "Nom anglais",
+    "frenchName": "Nom français"
   },
   "attributes": {
     "title": "Attributs",

@@ -195,14 +195,14 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
         <Table aria-label={supplierId ? "Products" : "All products"}>
           <TableHeader className="bg-muted/50">
             <TableRow>
-              {isAdmin ? <TableHead className="w-10 pl-4"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
+              {isAdmin ? <TableHead className="hidden w-10 pl-4 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
               <TableHead className="pl-4">{t("suppliers.name")}</TableHead>
               <TableHead>{t("products.skuLabel")}</TableHead>
-              {supplierId ? null : <TableHead>{t("products.supplier")}</TableHead>}
-              <TableHead className="text-right">{t("products.minQty")}</TableHead>
-              <TableHead className="text-right">{t("products.cost")}</TableHead>
-              <TableHead>{t("products.attributeSet")}</TableHead>
-              <TableHead>{t("products.updated")}</TableHead>
+              {supplierId ? null : <TableHead className="hidden md:table-cell">{t("products.supplier")}</TableHead>}
+              <TableHead className="hidden text-right md:table-cell">{t("products.minQty")}</TableHead>
+              <TableHead className="hidden text-right md:table-cell">{t("products.cost")}</TableHead>
+              <TableHead className="hidden md:table-cell">{t("products.attributeSet")}</TableHead>
+              <TableHead className="hidden md:table-cell">{t("products.updated")}</TableHead>
               <TableHead className="pr-4 text-right">{t("suppliers.actions")}</TableHead>
             </TableRow>
           </TableHeader>
@@ -210,7 +210,7 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
             {result && result.items.length === 0 ? <TableEmptyRow colSpan={columnCount} message="No products found." /> : null}
             {result?.items.map((product) => (
               <TableRow key={product.id}>
-                {isAdmin ? <TableCell className="pl-4"><BulkSelectItem item={productSelectionItem(product)} selection={bulk} /></TableCell> : null}
+                {isAdmin ? <TableCell className="hidden pl-4 md:table-cell"><BulkSelectItem item={productSelectionItem(product)} selection={bulk} /></TableCell> : null}
                 <TableCell className="pl-4">
                   <Button
                     type="button"
@@ -223,13 +223,13 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                   </Button>
                 </TableCell>
                 <TableCell className="font-mono text-xs">{product.supplierSku}</TableCell>
-                {supplierId ? null : <TableCell>{product.supplierName}</TableCell>}
-                <TableCell className="text-right tabular-nums">{product.minQuantity ?? "—"}</TableCell>
-                <TableCell className="text-right tabular-nums">{formatMoney(product.cost, product.currency)}</TableCell>
-                <TableCell>
+                {supplierId ? null : <TableCell className="hidden md:table-cell">{product.supplierName}</TableCell>}
+                <TableCell className="hidden text-right tabular-nums md:table-cell">{product.minQuantity ?? "—"}</TableCell>
+                <TableCell className="hidden text-right tabular-nums md:table-cell">{formatMoney(product.cost, product.currency)}</TableCell>
+                <TableCell className="hidden md:table-cell">
                   {product.attributeSet ? <Badge variant="info">{localize(product.attributeSet.name)}</Badge> : "—"}
                 </TableCell>
-                <TableCell>{formatDate(product.updatedAt)}</TableCell>
+                <TableCell className="hidden md:table-cell">{formatDate(product.updatedAt)}</TableCell>
                 <TableCell className="pr-4">
                   <div className="flex justify-end gap-1">
                     <PinItemButton

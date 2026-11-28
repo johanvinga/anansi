@@ -43,7 +43,8 @@
     "catalogs": "Catalogs",
     "attributeSets": "Attributes",
     "categories": "Categories",
-    "tags": "Categories",
+    "tags": "Tags",
+    "users": "Users",
     "auditLog": "Audit log",
     "myAccount": "My account",
     "catalog": "Catalog",
@@ -52,6 +53,17 @@
     "headerTitle": "Supplier & Product Management",
     "appTagline": "Products & catalogs",
     "home": "Home"
+  },
+  "tags": {
+    "title": "Tags",
+    "create": "Create tag",
+    "createTitle": "Create tag",
+    "name": "Tag",
+    "status": "Status",
+    "active": "Active",
+    "archived": "Archived",
+    "englishName": "English name",
+    "frenchName": "French name"
   },
   "attributes": {
     "title": "Attributes",
