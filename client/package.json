@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build",
     "lint": "oxlint",
-    "test": "node --experimental-strip-types --test src/auth/session-recovery.test.mjs",
+    "test": "node --experimental-strip-types --test src/auth/session-recovery.test.mjs src/features/catalogs/catalog-neighbors.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

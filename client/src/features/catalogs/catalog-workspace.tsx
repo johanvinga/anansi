@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, ChevronLeft, ChevronRight, Plus, Sparkles, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -19,19 +19,33 @@ import { PinItemButton } from "../../components/pin-item-button";
 import { ShareItemButton } from "../../components/share-item-button";
 import { usePagedList } from "../../lib/use-paged-list";
 import { ProductForm } from "../products/product-form";
-import { useCatalogNeighbors, type CatalogNeighbor } from "./use-catalog-neighbors";
+import type { CatalogNeighbor } from "./catalog-neighbors";
+import { useCatalogNeighbors } from "./use-catalog-neighbors";
 
 export function CatalogWorkspace() {
   const { catalogId = "" } = useParams();
+  const browseId = useId();
+  const queryClient = useQueryClient();
+  const cleanup = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (cleanup.current) clearTimeout(cleanup.current);
+    return () => {
+      // Delay cleanup so StrictMode's immediate effect remount keeps the active snapshot.
+      cleanup.current = setTimeout(() => {
+        queryClient.removeQueries({ queryKey: ["catalog-browse", browseId] });
+      }, 0);
+    };
+  }, [browseId, queryClient]);
   // Remount per catalog so the source page and product form start fresh.
-  return <CatalogWorkspaceContent key={catalogId} catalogId={catalogId} />;
+  return <CatalogWorkspaceContent key={catalogId} catalogId={catalogId} browseId={browseId} />;
 }
 
 interface CatalogWorkspaceContentProps {
   catalogId: string;
+  browseId: string;
 }
 
-function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
+function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceContentProps) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const queryClient = useQueryClient();
@@ -50,7 +64,7 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: loadSettings });
   const analysisEnabled = settingsQuery.data?.catalogExtractionEnabled === true;
   const list = usePagedList();
-  const neighbors = useCatalogNeighbors(catalogId, list);
+  const neighbors = useCatalogNeighbors(catalogId, list, browseId);
   const catalogQuery = useQuery({
     queryKey: ["catalog", catalogId],
     queryFn: async () =>
@@ -86,6 +100,7 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
     setPopulateError(null);
     setPopulateNotice(null);
     try {
+      await neighbors.prepare(true);
       const response = await apiRequest<{ results: { catalogId: string; outcome: string }[] }>(
         "POST",
         "/catalogs/populate",
@@ -106,17 +121,21 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
     setDeleting(true);
     setDeleteError(null);
     try {
+      const next = (await neighbors.prepare())?.next ?? null;
       await apiRequest("DELETE", `/catalogs/${catalog.id}`);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["catalogs"] }),
-        queryClient.invalidateQueries({ queryKey: ["catalog", catalogId] }),
+        queryClient.invalidateQueries({ queryKey: ["catalog-browse", browseId], refetchType: "none" }),
+        queryClient.invalidateQueries({ queryKey: ["catalogs"], refetchType: "none" }),
+        queryClient.invalidateQueries({ queryKey: ["catalog", catalogId], refetchType: "none" }),
         queryClient.invalidateQueries({ queryKey: ["supplier"] }),
         queryClient.invalidateQueries({ queryKey: ["suppliers"] }),
         queryClient.invalidateQueries({ queryKey: ["categories"] }),
       ]);
       setDeleteConfirmOpen(false);
-      navigate({ pathname: "/catalogs", search: location.search }, { replace: true });
+      if (next) openNeighbor(next);
+      else navigate({ pathname: "/catalogs", search: location.search }, { replace: true });
     } catch (error) {
+      setDeleteConfirmOpen(false);
       setDeleteError(errorMessage(error));
     } finally {
       setDeleting(false);
@@ -142,7 +161,7 @@ function CatalogWorkspaceContent({ catalogId }: CatalogWorkspaceContentProps) {
           { label: catalog?.name ?? t("catalogs.workspaceTitle") },
         ]}
       />
-      <ErrorAlert message={deleteError ?? (catalogQuery.error ? errorMessage(catalogQuery.error) : null)} />
+      <ErrorAlert message={deleteError ?? (catalogQuery.error ? errorMessage(catalogQuery.error) : neighbors.error ? errorMessage(neighbors.error) : null)} />
       {!catalog ? null : (
         <Card className="relative flex min-h-[calc(100dvh-13rem)] flex-col gap-0 overflow-hidden py-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b px-4 py-3">

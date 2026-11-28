@@ -26,6 +26,7 @@ function sleep(ms: number): Promise<void> {
 }
 
 interface CatalogItem {
+  id: string;
   pinned?: boolean;
   name: string;
   tags: { id: string; name: { en: string; fr: string } }[];
@@ -164,6 +165,58 @@ describe("global catalogs list", () => {
 
     const { items } = await listCatalogs();
     expect(items.map((i) => [i.name, i.pinned])).toEqual(expect.arrayContaining([["pinned one", true], ["not pinned", false]]));
+  });
+
+  it("finds the page containing an anchor using the filtered pinned-first order", async () => {
+    const reader = await db.user.findUniqueOrThrow({ where: { email: READER.email } });
+    const createdAt = new Date("2026-01-01T00:00:00Z");
+    const catalogs = await Promise.all(
+      Array.from({ length: 5 }, (_, index) => db.catalog.create({
+        data: {
+          name: `Anchor catalog ${index}`,
+          originalFileName: "catalog.pdf",
+          storageKey: `${randomUUID()}.pdf`,
+          mimeType: "application/pdf",
+          sizeBytes: 10,
+          analysisStatus: index === 4 ? "failed" : "not_processed",
+          createdAt,
+        },
+      })),
+    );
+    await db.pinnedItem.createMany({
+      data: [
+        { userId: reader.id, itemType: "catalog", itemId: catalogs[0]!.id, pinnedAt: new Date("2026-01-02T00:00:00Z") },
+        { userId: reader.id, itemType: "catalog", itemId: catalogs[4]!.id, pinnedAt: new Date("2026-01-03T00:00:00Z") },
+      ],
+    });
+
+    for (const filter of ["", "&status=not_processed"]) {
+      const all = await listCatalogs(`?pageSize=100${filter}`);
+      for (const [index, catalog] of all.items.entries()) {
+        const response = await request(app.server)
+          .get(`/api/v1/catalogs?page=1&pageSize=2&anchorId=${catalog.id}${filter}`)
+          .set("Cookie", readerCookie);
+        expect(response.status).toBe(200);
+        expect(response.body.page).toBe(Math.floor(index / 2) + 1);
+        expect((response.body.items as CatalogItem[]).map((item) => item.id)).toContain(catalog.id);
+      }
+    }
+
+    const unmatched = await request(app.server)
+      .get(`/api/v1/catalogs?page=2&pageSize=2&status=not_processed&anchorId=${catalogs[4]!.id}`)
+      .set("Cookie", readerCookie);
+    expect(unmatched.status).toBe(200);
+    expect(unmatched.body.page).toBe(2);
+    expect((unmatched.body.items as CatalogItem[]).map((item) => item.id)).not.toContain(catalogs[4]!.id);
+  });
+
+  it("validates the catalog anchor and requires authentication", async () => {
+    const invalid = await request(app.server)
+      .get("/api/v1/catalogs?anchorId=invalid")
+      .set("Cookie", readerCookie);
+    expect(invalid.status).toBe(400);
+    const anonymous = await request(app.server).get(`/api/v1/catalogs?anchorId=${randomUUID()}`);
+    expect(anonymous.status).toBe(401);
   });
 
   it("searches by the catalog's own tag names via q", async () => {
