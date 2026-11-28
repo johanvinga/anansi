@@ -59,6 +59,7 @@ Run from the repository root unless noted.
 | Delete duplicate catalog PDFs (identical SHA-256) | `cd server && npm run dedupe:catalogs -- [--apply] [--limit N]` (dry run unless `--apply`; keeps the copy with the most data and merges tags, supplier, products, pins and shares into it) |
 | Queue supplier/tag analysis for catalogs missing them | `cd server && npm run populate:catalogs -- [--dry-run] [--limit N]` (needs `CATALOG_EXTRACTION_ENABLED=true` and Redis; the API server processes the jobs) |
 | Retry latest catalog analyses failed by Gemini quota | `cd server && npm run retry:quota-catalogs -- [--apply]` (dry run unless `--apply`) |
+| Diagnose catalog analysis failures | `journalctl -u supplier-app --since "2 hours ago" --no-pager -o cat` (look for `Catalog analysis operation failed`; logs include job ID, stage and recognized status/error codes, never provider messages or PDF contents) |
 | API dev server | `cd server && npm run dev` |
 | Client dev server | `cd client && npm run dev` |
 | Server tests | `cd server && npm test` (uses `supplier_app_test`; migrations are applied automatically) |

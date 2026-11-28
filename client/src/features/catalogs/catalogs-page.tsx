@@ -297,11 +297,11 @@ export function CatalogsPage() {
         <Table aria-label={t("catalogs.title")}>
           <TableHeader className="bg-muted/50">
             <TableRow>
-              {isAdmin ? <TableHead className="w-10 pl-4"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
+              {isAdmin ? <TableHead className="hidden w-10 pl-4 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
               <TableHead className="pl-4">{t("catalogs.catalogName")}</TableHead>
-              <TableHead>{t("catalogs.supplier")}</TableHead>
-              <TableHead>{t("catalogs.catalogCategories")}</TableHead>
-              {showAnalysisStatus ? <TableHead>{t("catalogs.analysis")}</TableHead> : null}
+              <TableHead className="hidden md:table-cell">{t("catalogs.supplier")}</TableHead>
+              <TableHead className="hidden md:table-cell">{t("catalogs.catalogCategories")}</TableHead>
+              {showAnalysisStatus ? <TableHead className="hidden md:table-cell">{t("catalogs.analysis")}</TableHead> : null}
               <TableHead className="pr-4 text-right">{t("suppliers.actions")}</TableHead>
             </TableRow>
           </TableHeader>
@@ -311,7 +311,7 @@ export function CatalogsPage() {
             ) : null}
             {result?.items.map((catalog) => (
               <TableRow key={catalog.id}>
-                {isAdmin ? <TableCell className="pl-4"><BulkSelectItem item={{ id: catalog.id, label: catalog.name }} selection={bulk} /></TableCell> : null}
+                {isAdmin ? <TableCell className="hidden pl-4 md:table-cell"><BulkSelectItem item={{ id: catalog.id, label: catalog.name }} selection={bulk} /></TableCell> : null}
                 <TableCell className="pl-4 font-medium">
                   <span className="inline-flex items-center gap-2">
                     {catalog.name}
@@ -320,8 +320,8 @@ export function CatalogsPage() {
                     ) : null}
                   </span>
                 </TableCell>
-                <TableCell>{catalog.supplierName ?? t("catalogs.unassigned")}</TableCell>
-                <TableCell>
+                <TableCell className="hidden md:table-cell">{catalog.supplierName ?? t("catalogs.unassigned")}</TableCell>
+                <TableCell className="hidden md:table-cell">
                   {catalog.tags.length === 0 ? "—" : (
                     <div className="flex flex-wrap gap-1">
                       {catalog.tags.map((tag) => (
@@ -330,7 +330,7 @@ export function CatalogsPage() {
                     </div>
                   )}
                 </TableCell>
-                {showAnalysisStatus ? <TableCell>
+                {showAnalysisStatus ? <TableCell className="hidden md:table-cell">
                   <Badge variant={catalog.analysisStatus === "failed" ? "destructive" : "secondary"}>
                     {t(`catalogs.analysisStatus.${catalog.analysisStatus}`)}
                   </Badge>

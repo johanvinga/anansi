@@ -23,8 +23,7 @@ import { formatSize } from "../../api/format";
 import type { Catalog, Page } from "../../api/types";
 import { CatalogExtractionDialog } from "../catalogs/catalog-extraction-dialog";
 import { CatalogEditDialog } from "../catalogs/catalog-edit-dialog";
-import { CategoryEditor } from "./category-editor";
-import { toCategoryInputs, type CategoryChip } from "./category-chips";
+import { TagSelector } from "../../components/tag-selector";
 import { localize } from "../../api/translations";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { BulkDeleteControls, BulkSelectItem, BulkSelectPage } from "../../components/bulk-delete";
@@ -33,6 +32,7 @@ import { ErrorAlert } from "../../components/error-alert";
 import { FormField } from "../../components/form-field";
 import { IconAction } from "../../components/icon-action";
 import { PdfFileField } from "../../components/pdf-file-field";
+import { ScrollArea } from "../../components/ui/scroll-area";
 import { PinItemButton } from "../../components/pin-item-button";
 import { PaginationControls } from "../../components/pagination-controls";
 import { TableEmptyRow } from "../../components/table-empty-row";
@@ -247,12 +247,14 @@ function CatalogUploadDialog({ supplierId, onClose, onUploaded }: CatalogUploadD
   const [resetKey, setResetKey] = useState(0);
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
-  const [categories, setCategories] = useState<CategoryChip[]>([]);
+  const [tags, setTags] = useState<string[]>([]);
+  const [creatingTag, setCreatingTag] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
   async function handleUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (uploading || creatingTag) return;
     if (!file) {
       setError(t("suppliers.choosePdf"));
       return;
@@ -263,14 +265,14 @@ function CatalogUploadDialog({ supplierId, onClose, onUploaded }: CatalogUploadD
     form.append("file", file);
     if (name.trim()) form.append("name", name.trim());
     if (version.trim()) form.append("version", version.trim());
-    form.append("categories", JSON.stringify(toCategoryInputs(categories)));
+    form.append("tags", JSON.stringify(tags));
     try {
       await apiUpload(`/suppliers/${supplierId}/catalogs`, form);
       setFile(null);
       setResetKey((key) => key + 1);
       setName("");
       setVersion("");
-      setCategories([]);
+      setTags([]);
       onUploaded();
     } catch (err) {
       setError(err instanceof ApiError ? err.message : errorMessage(err));
@@ -281,29 +283,31 @@ function CatalogUploadDialog({ supplierId, onClose, onUploaded }: CatalogUploadD
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-lg">
-        <form onSubmit={handleUpload} noValidate className="flex flex-col gap-6">
+      <DialogContent className="flex max-h-[90dvh] flex-col overflow-hidden sm:max-w-lg">
+        <form onSubmit={handleUpload} noValidate className="flex min-h-0 flex-1 flex-col gap-6">
           <DialogHeader>
             <DialogTitle>{t("catalogs.addCatalog")}</DialogTitle>
             <DialogDescription>{t("catalogs.supplierUploadDescription")}</DialogDescription>
           </DialogHeader>
-          <FieldGroup>
-            <ErrorAlert message={error} />
-            <div className="grid gap-4 md:grid-cols-2">
-              <FormField label={t("catalogs.catalogNameOptional")} name="name" value={name} onChange={setName} />
-              <FormField label={t("catalogs.version")} name="version" value={version} onChange={setVersion} />
-            </div>
-            <PdfFileField file={file} onChange={setFile} resetKey={resetKey} />
-            <p>{t("catalogs.catalogCategories")}</p>
-            <CategoryEditor value={categories} onChange={setCategories} />
-          </FieldGroup>
+          <ScrollArea className="min-h-0 flex-1">
+            <FieldGroup className="px-1 pb-1">
+              <ErrorAlert message={error} />
+              <div className="grid gap-4 md:grid-cols-2">
+                <FormField label={t("catalogs.catalogNameOptional")} name="name" value={name} onChange={setName} />
+                <FormField label={t("catalogs.version")} name="version" value={version} onChange={setVersion} />
+              </div>
+              <PdfFileField file={file} onChange={setFile} resetKey={resetKey} />
+              <p>{t("catalogs.catalogCategories")}</p>
+              <TagSelector label={t("catalogs.catalogCategories")} value={tags} onChange={setTags} disabled={uploading || creatingTag} onCreatingChange={setCreatingTag} />
+            </FieldGroup>
+          </ScrollArea>
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline" disabled={uploading}>
                 {t("common.cancel")}
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={uploading}>
+            <Button type="submit" disabled={uploading || creatingTag}>
               {uploading ? t("suppliers.uploading") : t("suppliers.upload")}
             </Button>
           </DialogFooter>

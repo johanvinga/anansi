@@ -4,6 +4,7 @@ import {
   BookOpen,
   Boxes,
   ChevronsUpDown,
+  FolderTree,
   ListTree,
   LayoutDashboard,
   LogOut,
@@ -65,6 +66,7 @@ const CATALOG_ITEMS: NavItem[] = [
   { to: "/products", labelKey: "nav.products", icon: Package },
   { to: "/catalogs", labelKey: "nav.catalogs", icon: BookOpen },
   { to: "/attribute-sets", labelKey: "nav.attributeSets", icon: ListTree },
+  { to: "/categories", labelKey: "nav.categories", icon: FolderTree },
   { to: "/tags", labelKey: "nav.tags", icon: Tags },
 ];
 

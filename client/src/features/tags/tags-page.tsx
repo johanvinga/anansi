@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
+import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -18,6 +19,7 @@ interface TagsPageProps {
 }
 
 export function TagsPage({ isAdmin }: TagsPageProps) {
+  const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [creating, setCreating] = useState(false);
   const [nameEn, setNameEn] = useState("");
@@ -52,17 +54,18 @@ export function TagsPage({ isAdmin }: TagsPageProps) {
 
   return (
     <PageLayout
-      title="Tags"
-      toolbar={isAdmin ? <Button onClick={() => setCreating(true)}><Plus />Create tag</Button> : undefined}
+      title={t("tags.title")}
+      breadcrumbs={[{ label: t("tags.title") }]}
+      toolbar={isAdmin ? <Button onClick={() => setCreating(true)}><Plus />{t("tags.create")}</Button> : undefined}
     >
       <ErrorAlert message={error ?? (tags.error ? errorMessage(tags.error) : null)} />
       <Table>
-        <TableHeader><TableRow><TableHead>Tag</TableHead><TableHead>Status</TableHead></TableRow></TableHeader>
+        <TableHeader><TableRow><TableHead>{t("tags.name")}</TableHead><TableHead>{t("tags.status")}</TableHead></TableRow></TableHeader>
         <TableBody>
           {tags.data?.items.map((tag) => (
             <TableRow key={tag.id}>
               <TableCell>{localize(tag.name)}</TableCell>
-              <TableCell>{tag.isArchived ? "Archived" : "Active"}</TableCell>
+              <TableCell>{tag.isArchived ? t("tags.archived") : t("tags.active")}</TableCell>
             </TableRow>
           ))}
         </TableBody>
@@ -73,12 +76,12 @@ export function TagsPage({ isAdmin }: TagsPageProps) {
       <Dialog open={creating} onOpenChange={setCreating}>
         <DialogContent>
           <form onSubmit={createTag} className="flex flex-col gap-4">
-            <DialogHeader><DialogTitle>Create tag</DialogTitle></DialogHeader>
-            <FormField label="English name" value={nameEn} onChange={setNameEn} required maxLength={100} />
-            <FormField label="French name" value={nameFr} onChange={setNameFr} required maxLength={100} />
+            <DialogHeader><DialogTitle>{t("tags.createTitle")}</DialogTitle></DialogHeader>
+            <FormField label={t("tags.englishName")} value={nameEn} onChange={setNameEn} required maxLength={100} />
+            <FormField label={t("tags.frenchName")} value={nameFr} onChange={setNameFr} required maxLength={100} />
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={() => setCreating(false)}>Cancel</Button>
-              <Button type="submit" disabled={submitting || !nameEn.trim() || !nameFr.trim()}>Save</Button>
+              <Button type="button" variant="outline" onClick={() => setCreating(false)}>{t("common.cancel")}</Button>
+              <Button type="submit" disabled={submitting || !nameEn.trim() || !nameFr.trim()}>{t("common.save")}</Button>
             </DialogFooter>
           </form>
         </DialogContent>

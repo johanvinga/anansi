@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
 import type { FastifyBaseLogger } from "fastify";
+import { z } from "zod";
 import type { CatalogExtractionJob, Prisma } from "../generated/prisma/client.js";
 import type { Database } from "../db.js";
 import { nameKeyOf, PRISMA_UNIQUE_VIOLATION } from "../lib/text.js";
 import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "./audit.service.js";
 import type { CatalogExtractionQueue } from "./catalog-extraction.queue.js";
 import { startCatalogExtraction, type CatalogDeps, type ExtractionDeps } from "./catalog.service.js";
+import { matchCatalogTagName, type CatalogTagDictionaryRow } from "./catalog-tag-matching.js";
 import { syncSupplierTags } from "./tag.service.js";
 
 interface SupplierEvidence {
@@ -25,6 +27,9 @@ interface AnalyzedSupplier {
   postalCode?: SupplierEvidence | null;
   country?: SupplierEvidence | null;
   website?: SupplierEvidence | null;
+  email?: SupplierEvidence | null;
+  phone?: SupplierEvidence | null;
+  contactMethods?: { type: "email" | "phone" | "whatsapp" | "wechat" | "other"; value: SupplierEvidence }[];
   contacts?: { name?: SupplierEvidence | null }[];
 }
 
@@ -69,13 +74,16 @@ async function isSuperseded(tx: Prisma.TransactionClient, job: CatalogExtraction
   return newer !== null;
 }
 
-async function autoApplySupplier(db: Database, job: CatalogExtractionJob): Promise<void> {
+async function autoApplySupplier(
+  db: Database,
+  job: CatalogExtractionJob,
+  log?: Pick<FastifyBaseLogger, "error">,
+): Promise<void> {
   const request = systemRequest();
   await db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${job.catalogId}::uuid FOR UPDATE`;
     const catalog = await tx.catalog.findUnique({ where: { id: job.catalogId } });
-    // Never overwrite a supplier that was assigned manually.
-    if (!catalog || catalog.supplierId || await isSuperseded(tx, job)) return;
+    if (!catalog || await isSuperseded(tx, job)) return;
 
     const supplier = asRecord(job.results)?.supplier as AnalyzedSupplier | null | undefined;
     const name = evidenceValue(supplier?.name, 200);
@@ -90,7 +98,12 @@ async function autoApplySupplier(db: Database, job: CatalogExtractionJob): Promi
     };
 
     let supplierId: string;
-    const existing = await tx.supplier.findUnique({ where: { nameKey: nameKeyOf(name) } });
+    const match = catalog.supplierId
+      ? await tx.supplier.findUnique({ where: { id: catalog.supplierId } })
+      : await tx.supplier.findUnique({ where: { nameKey: nameKeyOf(name) } });
+    if (catalog.supplierId && (!match || match.nameKey !== nameKeyOf(name))) return;
+    if (match) await tx.$queryRaw`SELECT id FROM suppliers WHERE id = ${match.id}::uuid FOR UPDATE`;
+    const existing = match ? await tx.supplier.findUniqueOrThrow({ where: { id: match.id } }) : null;
     if (existing) {
       supplierId = existing.id;
       const filled = Object.fromEntries(
@@ -123,14 +136,17 @@ async function autoApplySupplier(db: Database, job: CatalogExtractionJob): Promi
       });
     }
 
-    const knownContacts = new Set(
-      (await tx.supplierContact.findMany({ where: { supplierId }, select: { firstName: true } }))
-        .map((contact) => contact.firstName?.trim().toLowerCase()),
-    );
+    const existingContacts = await tx.supplierContact.findMany({ where: { supplierId } });
+    const knownNames = new Set(existingContacts.map((contact) => contact.firstName?.trim().toLowerCase()));
+    const knownMethods = {
+      email: new Set(existingContacts.map((contact) => contact.email?.trim().toLowerCase())),
+      phoneNumber: new Set(existingContacts.map((contact) => contact.phoneNumber?.trim().toLowerCase())),
+      weChatId: new Set(existingContacts.map((contact) => contact.weChatId?.trim().toLowerCase())),
+    };
     for (const contact of supplier.contacts ?? []) {
       const firstName = evidenceValue(contact.name, 100);
-      if (!firstName || knownContacts.has(firstName.toLowerCase())) continue;
-      knownContacts.add(firstName.toLowerCase());
+      if (!firstName || knownNames.has(firstName.toLowerCase())) continue;
+      knownNames.add(firstName.toLowerCase());
       const created = await tx.supplierContact.create({ data: { supplierId, firstName } });
       await recordAudit(tx, request, {
         action: AuditAction.SUPPLIER_CONTACT_CREATE,
@@ -141,22 +157,56 @@ async function autoApplySupplier(db: Database, job: CatalogExtractionJob): Promi
       });
     }
 
-    await tx.catalog.update({ where: { id: catalog.id }, data: { supplierId } });
-    await recordAudit(tx, request, {
-      action: AuditAction.CATALOG_UPDATE,
-      outcome: "success",
-      entityType: "Catalog",
-      entityId: catalog.id,
-      changes: diffFields({ supplierId: null }, { supplierId }),
-    });
+    const methods = [
+      ...(supplier.contactMethods ?? []),
+      ...(supplier.email ? [{ type: "email" as const, value: supplier.email }] : []),
+      ...(supplier.phone ? [{ type: "phone" as const, value: supplier.phone }] : []),
+    ];
+    for (const method of methods) {
+      if (method.type === "other") continue;
+      const value = typeof method.value?.value === "string" ? method.value.value.trim() : "";
+      const field = method.type === "email" ? "email" : method.type === "wechat" ? "weChatId" : "phoneNumber";
+      const storedValue = method.type === "whatsapp" ? `WhatsApp: ${value}` : value;
+      const max = field === "email" ? 254 : field === "weChatId" ? 100 : 50;
+      if (!value || storedValue.length > max || (field === "email" && !z.string().email().safeParse(value).success)) {
+        log?.error({ extractionJobId: job.id, methodType: method.type }, "Could not save invalid extracted contact method");
+        continue;
+      }
+      const key = storedValue.toLowerCase();
+      if (knownMethods[field].has(key)) continue;
+      knownMethods[field].add(key);
+      const created = await tx.supplierContact.create({ data: { supplierId, [field]: storedValue } });
+      await recordAudit(tx, request, {
+        action: AuditAction.SUPPLIER_CONTACT_CREATE,
+        outcome: "success",
+        entityType: "SupplierContact",
+        entityId: created.id,
+        changes: diffFields({}, { supplierId, [field]: storedValue }),
+      });
+    }
+
+    if (!catalog.supplierId) {
+      await tx.catalog.update({ where: { id: catalog.id }, data: { supplierId } });
+      await recordAudit(tx, request, {
+        action: AuditAction.CATALOG_UPDATE,
+        outcome: "success",
+        entityType: "Catalog",
+        entityId: catalog.id,
+        changes: diffFields({ supplierId: null }, { supplierId }),
+      });
+    }
   }, { timeout: 60_000 });
 }
 
 function collectTags(raw: unknown): AnalyzedTag[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((item): AnalyzedTag[] => {
-    const tag = item as { en?: unknown; fr?: unknown } | null;
-    const en = typeof tag?.en === "string" ? clip(tag.en, 100) : null;
+    const tag = item as { tag?: unknown; en?: unknown; fr?: unknown } | null;
+    const en = typeof tag?.en === "string"
+      ? clip(tag.en, 100)
+      : typeof tag?.tag === "string"
+        ? clip(tag.tag, 100)
+        : null;
     if (!en) return [];
     return [{ en, fr: (typeof tag?.fr === "string" ? clip(tag.fr, 100) : null) ?? en }];
   });
@@ -189,11 +239,15 @@ async function autoApplyTags(db: Database, job: CatalogExtractionJob): Promise<v
 
     // Archived tags were retired on purpose, so analysis results never reattach them.
     const tagIdByKey = new Map<string, string | null>();
+    const tagRows: CatalogTagDictionaryRow[] = await tx.tag.findMany({
+      where: { isArchived: false },
+      select: { id: true, nameEn: true, nameFr: true, nameKey: true, isArchived: true },
+    });
     const resolveTag = async (tag: AnalyzedTag): Promise<string | null> => {
       const key = nameKeyOf(tag.en);
       if (tagIdByKey.has(key)) return tagIdByKey.get(key)!;
-      let row = await tx.tag.findUnique({ where: { nameKey: key } });
-      if (!row && tag.fr) row = await tx.tag.findUnique({ where: { nameKey: nameKeyOf(tag.fr) } });
+      let row = matchCatalogTagName(tag.en, tagRows);
+      if (!row && tag.fr) row = matchCatalogTagName(tag.fr, tagRows);
       if (!row) {
         row = await tx.tag.create({ data: { nameEn: tag.en, nameFr: tag.fr, nameKey: key } });
         await recordAudit(tx, request, {
@@ -268,7 +322,7 @@ async function autoApplyTags(db: Database, job: CatalogExtractionJob): Promise<v
 
 /**
  * Applies a processed analysis job to its catalog without any confirmation step.
- * Supplier results only fill a catalog that has no supplier; tag results only add tags.
+ * Supplier results never replace an assigned supplier; tag results only add tags.
  * Failures are logged and never fail the analysis job itself.
  */
 export async function autoApplyCatalogAnalysis(
@@ -279,13 +333,15 @@ export async function autoApplyCatalogAnalysis(
   try {
     const job = await db.catalogExtractionJob.findUnique({ where: { id: extractionJobId } });
     if (!job || job.status !== "processed") return;
-    const apply = job.prompt === "supplier" ? autoApplySupplier : autoApplyTags;
+    const apply = job.prompt === "supplier"
+      ? () => autoApplySupplier(db, job, log)
+      : () => autoApplyTags(db, job);
     try {
-      await apply(db, job);
+      await apply();
     } catch (error) {
       // A concurrent job may have created the same supplier or tag first; the second attempt reuses it.
       if (!isUniqueViolation(error)) throw error;
-      await apply(db, job);
+      await apply();
     }
   } catch (error) {
     log?.error(

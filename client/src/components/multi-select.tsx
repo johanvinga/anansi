@@ -26,6 +26,8 @@ interface MultiSelectProps {
   placeholder?: string;
   /** Shown when nothing is selected and no placeholder is given. */
   searchPlaceholder?: string;
+  emptyMessage?: string;
+  removeLabel?: (label: string) => string;
   disabled?: boolean;
   className?: string;
 }
@@ -38,6 +40,8 @@ export function MultiSelect({
   onChange,
   placeholder,
   searchPlaceholder,
+  emptyMessage = "No results found.",
+  removeLabel = (label) => `Remove ${label}`,
   disabled,
   className,
 }: MultiSelectProps) {
@@ -45,9 +49,9 @@ export function MultiSelect({
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  const selectedLabels = value
-    .map((v) => options.find((option) => option.value === v)?.label)
-    .filter((label): label is string => Boolean(label));
+  const selectedOptions = value
+    .map((v) => options.find((option) => option.value === v))
+    .filter((option): option is MultiSelectOption => Boolean(option));
   const filtered = search
     ? options.filter((option) => option.label.toLowerCase().includes(search.toLowerCase()))
     : options;
@@ -65,6 +69,7 @@ export function MultiSelect({
         <PopoverTrigger asChild>
           <Button
             id={id}
+            type="button"
             variant="outline"
             size="lg"
             role="combobox"
@@ -74,25 +79,24 @@ export function MultiSelect({
             className="max-w-72 justify-start font-normal"
           >
             <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1 text-left">
-              {selectedLabels.length === 0 ? (
+              {selectedOptions.length === 0 ? (
                 <span className="text-muted-foreground">{placeholder ?? label}</span>
               ) : (
-                selectedLabels.map((itemLabel) => (
+                selectedOptions.map((option) => (
                   <Badge
-                    key={itemLabel}
+                    key={option.value}
                     variant="secondary"
                     className="max-w-40"
                   >
-                    <span className="truncate">{itemLabel}</span>
+                    <span className="truncate">{option.label}</span>
                     <span
                       role="button"
                       tabIndex={0}
-                      aria-label={`Remove ${itemLabel}`}
+                      aria-label={removeLabel(option.label)}
                       className="cursor-pointer rounded-sm opacity-70 hover:opacity-100"
                       onClick={(event) => {
                         event.stopPropagation();
-                        const option = options.find((o) => o.label === itemLabel);
-                        if (option) onChange(value.filter((v) => v !== option.value));
+                        onChange(value.filter((v) => v !== option.value));
                       }}
                     >
                       <X className="size-3" />
@@ -115,7 +119,7 @@ export function MultiSelect({
               />
             </div>
             <CommandList>
-              <CommandEmpty>No results found.</CommandEmpty>
+              <CommandEmpty>{emptyMessage}</CommandEmpty>
               <CommandGroup>
                 {filtered.map((option) => {
                   const active = value.includes(option.value);

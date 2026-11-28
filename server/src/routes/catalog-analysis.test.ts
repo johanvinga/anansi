@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { FastifyInstance } from "fastify";
 import request from "supertest";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Database } from "../db.js";
 import {
   ADMIN,
@@ -164,6 +164,10 @@ describe("split catalog analysis", () => {
             name: { value: "Auto Supplier", pageNumber: 1, excerpt: "Auto Supplier" },
             city: { value: "Montreal", pageNumber: 1, excerpt: "Montreal" },
             contacts: [{ name: { value: "Jane", pageNumber: 1, excerpt: "Jane" }, role: null }],
+            contactMethods: [
+              { type: "email", label: "Sales", value: { value: "sales@example.test", pageNumber: 1, excerpt: "sales@example.test" } },
+              { type: "wechat", label: "WeChat", value: { value: "auto-id", pageNumber: 1, excerpt: "WeChat auto-id" } },
+            ],
           },
         },
       },
@@ -188,7 +192,13 @@ describe("split catalog analysis", () => {
     expect(catalog.supplier).toMatchObject({ name: "Auto Supplier", city: "Montreal" });
     expect(catalog.tags.map((link) => link.tag.nameEn).sort()).toEqual(["Chair", "Desk"]);
     expect(catalog.tags.some((link) => link.tagId === existingTag.id)).toBe(true);
-    expect(await db.supplierContact.count({ where: { supplierId: catalog.supplierId! } })).toBe(1);
+    const contacts = await db.supplierContact.findMany({ where: { supplierId: catalog.supplierId! } });
+    expect(contacts).toHaveLength(3);
+    expect(contacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ firstName: "Jane" }),
+      expect.objectContaining({ email: "sales@example.test" }),
+      expect.objectContaining({ weChatId: "auto-id" }),
+    ]));
     const audits = await db.auditLog.count({ where: { entityId: catalogId, action: "CATALOG_UPDATE" } });
     expect(audits).toBe(2);
   });
@@ -200,7 +210,11 @@ describe("split catalog analysis", () => {
       where: { catalogId, prompt: "supplier" },
       data: {
         status: "processed",
-        results: { supplier: { name: { value: "Other", pageNumber: 1, excerpt: "Other" }, contacts: [] } },
+        results: { supplier: {
+          name: { value: "Other", pageNumber: 1, excerpt: "Other" },
+          email: { value: "other@example.test", pageNumber: 1, excerpt: "other@example.test" },
+          contacts: [],
+        } },
       },
     });
     const job = await db.catalogExtractionJob.findFirstOrThrow({ where: { catalogId, prompt: "supplier" } });
@@ -208,6 +222,65 @@ describe("split catalog analysis", () => {
     const catalog = await db.catalog.findUniqueOrThrow({ where: { id: catalogId } });
     expect(catalog.supplierId).toBe(manual.id);
     expect(await db.supplier.count()).toBe(1);
+    expect(await db.supplierContact.count({ where: { supplierId: manual.id } })).toBe(0);
+  });
+
+  it("adds evidenced contact methods to an exactly matching assigned supplier without duplicating contacts", async () => {
+    const supplier = await db.supplier.create({
+      data: { name: "Auto Supplier", nameKey: "auto supplier", city: "Existing city" },
+    });
+    await db.supplierContact.create({ data: { supplierId: supplier.id, email: "sales@example.test" } });
+    await db.catalog.update({ where: { id: catalogId }, data: { supplierId: supplier.id } });
+    const evidence = (value: string) => ({ value, pageNumber: 1, excerpt: value });
+    await db.catalogExtractionJob.updateMany({
+      where: { catalogId, prompt: "supplier" },
+      data: {
+        status: "processed",
+        results: {
+          supplier: {
+            name: evidence("Auto Supplier"),
+            city: evidence("New city"),
+            email: evidence("SALES@example.test"),
+            phone: evidence("+1 555 1000"),
+            contacts: [],
+            contactMethods: [
+              { type: "email", label: "Sales", value: evidence("sales@example.test") },
+              { type: "email", label: "Invalid", value: evidence("not-an-email") },
+              { type: "whatsapp", label: "WhatsApp", value: evidence("+1 555 2000") },
+              { type: "wechat", label: "WeChat", value: evidence("wechat-id") },
+              { type: "other", label: "Telegram", value: evidence("@example") },
+            ],
+            additionalDetails: [{ label: "Registration", value: evidence("12345") }],
+          },
+        },
+      },
+    });
+    const job = await db.catalogExtractionJob.findFirstOrThrow({ where: { catalogId, prompt: "supplier" } });
+    const log = { error: vi.fn() };
+    await autoApplyCatalogAnalysis(db, job.id, log);
+    await autoApplyCatalogAnalysis(db, job.id, log);
+
+    expect(await db.supplier.findUniqueOrThrow({ where: { id: supplier.id } })).toMatchObject({ city: "Existing city" });
+    const contacts = await db.supplierContact.findMany({ where: { supplierId: supplier.id } });
+    expect(contacts).toHaveLength(4);
+    expect(contacts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ email: "sales@example.test" }),
+      expect.objectContaining({ phoneNumber: "+1 555 1000" }),
+      expect.objectContaining({ phoneNumber: "WhatsApp: +1 555 2000" }),
+      expect.objectContaining({ weChatId: "wechat-id" }),
+    ]));
+    expect(log.error).toHaveBeenCalledWith(
+      { extractionJobId: job.id, methodType: "email" },
+      "Could not save invalid extracted contact method",
+    );
+    expect(await db.auditLog.count({ where: { action: "SUPPLIER_CONTACT_CREATE", actorEmail: "system:catalog-analysis" } })).toBe(3);
+
+    const review = await request(app.server)
+      .get(`/api/v1/catalogs/${catalogId}/extraction/${job.id}/supplier-review`)
+      .set("Cookie", adminCookie);
+    expect(review.status).toBe(200);
+    expect(review.body.supplier.contactMethods).toHaveLength(5);
+    expect(review.body.supplier.additionalDetails[0].value.value).toBe("12345");
   });
 
   it("populates only catalogs that miss a supplier or tags, for admins only", async () => {
@@ -348,6 +421,13 @@ describe("split catalog analysis", () => {
       .set("Cookie", adminCookie);
     expect(supplierReview.status).toBe(200);
     expect(supplierReview.body.supplier.name.value).toBe("Review Supplier");
+
+    const extraction = await request(app.server)
+      .get(`/api/v1/catalogs/${catalogId}/extraction`)
+      .set("Cookie", adminCookie);
+    expect(extraction.status).toBe(200);
+    expect(extraction.body.job.jobId).toBe(tagJob.id);
+    expect(extraction.body.supplierJobId).toBe(supplierJob.id);
 
     const appliedSupplier = await request(app.server)
       .post(`/api/v1/catalogs/${catalogId}/extraction/supplier-review`)

@@ -49,9 +49,9 @@ export async function createTag(db: Database, request: AuditRequestContext, inpu
   const nameKey = nameKeyOf(nameEn);
   try {
     return await db.$transaction(async (tx) => {
-      const existing = await tx.tag.findUnique({ where: { nameKey } });
+      const existing = await tx.tag.findFirst({ where: { parentId: null, nameKey, isArchived: false } });
       if (existing) throw errors.conflict("A tag with this name already exists.");
-      const tag = await tx.tag.create({ data: { nameEn, nameFr, nameKey } });
+      const tag = await tx.tag.create({ data: { nameEn, nameFr, nameKey, parentId: null } });
       await recordAudit(tx, request, {
         action: AuditAction.CATEGORY_CREATE,
         outcome: "success",
@@ -100,7 +100,9 @@ export async function renameTag(
     const existing = await tx.tag.findUnique({ where: { id } });
     if (!existing) throw errors.notFound("Tag");
     const nameKey = nameKeyOf(name.en);
-    const conflict = await tx.tag.findFirst({ where: { nameKey, id: { not: id } } });
+    const conflict = await tx.tag.findFirst({
+      where: { parentId: existing.parentId, nameKey, isArchived: false, id: { not: id } },
+    });
     if (conflict) throw errors.conflict("A tag with this name already exists.");
     const updated = await tx.tag.update({
       where: { id },
