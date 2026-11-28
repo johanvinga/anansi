@@ -15,7 +15,7 @@ import {
 } from "./audit.service.js";
 import { removeStoredFiles, type AssetDeps, type UploadedFile } from "./asset.service.js";
 import { queueStoredFileRemoval } from "./stored-file-cleanup.js";
-import { listPinnedFirst } from "./pinned-first.js";
+import { listPinnedFirst, matchingPinnedOrder, type PinnedFirstSource } from "./pinned-first.js";
 import { readPrivateImage } from "../lib/read-private-image.js";
 import { resolveTagIds } from "./tag.service.js";
 export interface CatalogDeps extends AssetDeps {
@@ -75,6 +75,7 @@ export interface ListCatalogsFilters {
   q?: string | undefined;
   tagIds?: string[] | undefined;
   status?: CatalogAnalysisStatus | undefined;
+  anchorId?: string | undefined;
   page: number;
   pageSize: number;
 }
@@ -209,8 +210,7 @@ export async function listAllCatalogs(
     }] : undefined,
   };
 
-  const total = await db.catalog.count({ where });
-  const { rows, pinnedIds } = await listPinnedFirst(db, request.actor.userId, "catalog", filters, {
+  const source: PinnedFirstSource<CatalogSummaryRow> = {
     matchingIds: async (ids) =>
       (await db.catalog.findMany({ where: { AND: [where, { id: { in: ids } }] }, select: { id: true } })).map((row) => row.id),
     fetch: (id, window) =>
@@ -220,7 +220,30 @@ export async function listAllCatalogs(
         orderBy: [{ createdAt: "desc" }, { id: "asc" }],
         ...window,
       }),
-  });
+  };
+  let page = filters.page;
+  if (filters.anchorId) {
+    const anchor = await db.catalog.findFirst({
+      where: { AND: [where, { id: filters.anchorId }] },
+      select: { id: true, createdAt: true },
+    });
+    if (anchor) {
+      const pins = await matchingPinnedOrder(db, request.actor.userId, "catalog", source.matchingIds);
+      const pinnedIndex = pins.indexOf(anchor.id);
+      const index = pinnedIndex >= 0 ? pinnedIndex : pins.length + await db.catalog.count({
+        where: {
+          AND: [
+            where,
+            { id: { notIn: pins } },
+            { OR: [{ createdAt: { gt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] },
+          ],
+        },
+      });
+      page = Math.floor(index / filters.pageSize) + 1;
+    }
+  }
+  const total = await db.catalog.count({ where });
+  const { rows, pinnedIds } = await listPinnedFirst(db, request.actor.userId, "catalog", { page, pageSize: filters.pageSize }, source);
 
   const tagNamesBySupplier = new Map<string, string[]>();
   await Promise.all(
@@ -253,7 +276,7 @@ export async function listAllCatalogs(
     outcome: "success",
     entityType: "Catalog",
   });
-  return { items: rows.map(toSummaryDto), total, page: filters.page, pageSize: filters.pageSize };
+  return { items: rows.map(toSummaryDto), total, page, pageSize: filters.pageSize };
 }
 
 function toCatalogDto(row: CatalogRow): CatalogDto {

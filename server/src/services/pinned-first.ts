@@ -21,6 +21,23 @@ export interface PinnedFirstResult<Row> {
   pinnedIds: Set<string>;
 }
 
+export async function matchingPinnedOrder(
+  db: Database,
+  userId: string | null | undefined,
+  itemType: PinnedListItemType,
+  matchingIds: PinnedFirstSource<{ id: string }>["matchingIds"],
+): Promise<string[]> {
+  const pins = userId
+    ? await db.pinnedItem.findMany({
+        where: { userId, itemType: PinnedItemType[itemType] },
+        orderBy: [{ pinnedAt: "desc" }, { id: "desc" }],
+        select: { itemId: true },
+      })
+    : [];
+  const matching = pins.length > 0 ? new Set(await matchingIds(pins.map((pin) => pin.itemId))) : new Set<string>();
+  return pins.map((pin) => pin.itemId).filter((id) => matching.has(id));
+}
+
 /**
  * Loads one page of a list with the actor's pinned items first (most recently pinned first),
  * followed by the remaining items in the list's default order. Pinned items that do not match
@@ -33,15 +50,7 @@ export async function listPinnedFirst<Row extends { id: string }>(
   page: PageRequest | null,
   source: PinnedFirstSource<Row>,
 ): Promise<PinnedFirstResult<Row>> {
-  const pins = userId
-    ? await db.pinnedItem.findMany({
-        where: { userId, itemType: PinnedItemType[itemType] },
-        orderBy: [{ pinnedAt: "desc" }, { id: "desc" }],
-        select: { itemId: true },
-      })
-    : [];
-  const matching = pins.length > 0 ? new Set(await source.matchingIds(pins.map((pin) => pin.itemId))) : new Set<string>();
-  const pinnedOrder = pins.map((pin) => pin.itemId).filter((id) => matching.has(id));
+  const pinnedOrder = await matchingPinnedOrder(db, userId, itemType, source.matchingIds);
 
   const skip = page ? (page.page - 1) * page.pageSize : 0;
   const pinnedSlice = page ? pinnedOrder.slice(skip, skip + page.pageSize) : pinnedOrder;
