@@ -324,7 +324,9 @@
     "renameAria": "Rename {{name}}",
     "confirmDeleteTitle": "Delete {{name}}?",
     "deleteCategory": "Delete category",
-    "renameCategory": "Rename category"
+    "renameCategory": "Rename category",
+    "catalogsTitle": "Catalogs in this category",
+    "noCatalogsInCategory": "No catalogs use this category."
   },
   "catalogs": {
     "workspaceTitle": "Catalog workspace",
