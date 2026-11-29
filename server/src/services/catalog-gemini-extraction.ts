@@ -1,4 +1,4 @@
-import { createPartFromUri, GoogleGenAI } from "@google/genai";
+import { createPartFromUri, GoogleGenAI, ThinkingLevel, type GenerateContentResponseUsageMetadata } from "@google/genai";
 import { createCanvas } from "@napi-rs/canvas";
 import { setTimeout as delay } from "node:timers/promises";
 import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
@@ -8,6 +8,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Database } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
+import { nameKeyOf } from "../lib/text.js";
 import { autoApplyCatalogAnalysis } from "./catalog-auto-populate.service.js";
 import { resolveCatalogTagName, type CatalogTagDictionaryRow } from "./catalog-tag-matching.js";
 import { GeminiRateLimitError } from "./gemini-request-limiter.js";
@@ -22,6 +23,12 @@ const tagSchema = z.object({
   fr: z.string().trim().min(1).max(100),
   confidence: z.number().min(0).max(1),
   evidence: z.array(evidenceSchema).min(1).max(20),
+});
+
+const compactTagSchema = z.object({
+  tag: z.string().trim().min(1).max(100),
+  confidence: z.number().min(0).max(1),
+  evidenceIndexes: z.array(z.number().int().nonnegative()).min(1).max(20),
 });
 
 const supplierFieldEvidenceSchema = z.object({
@@ -89,8 +96,25 @@ const tagCandidateSchema = z.object({
         evidence: z.array(evidenceSchema).min(1).max(20),
       }),
       tagSchema,
+      compactTagSchema,
     ])).max(20),
     evidence: z.array(evidenceSchema).min(1).max(50),
+  }).transform((product, ctx) => {
+    const tags = product.tags.map((tag) => {
+      if (!("evidenceIndexes" in tag)) return tag;
+      const evidence = tag.evidenceIndexes.map((index) => product.evidence[index]);
+      if (evidence.some((item) => item === undefined)) {
+        ctx.addIssue({ code: "custom", message: "Tag evidence index is out of range." });
+        return null;
+      }
+      return {
+        tag: tag.tag,
+        confidence: tag.confidence,
+        evidence: evidence.filter((item): item is z.infer<typeof evidenceSchema> => item !== undefined),
+      };
+    });
+    if (tags.some((tag) => tag === null)) return z.NEVER;
+    return { ...product, tags: tags.filter((tag) => tag !== null) };
   })).max(1000),
   catalogTags: z.array(z.union([
     z.object({
@@ -123,6 +147,16 @@ const tagJsonSchema = {
   required: ["tag", "confidence", "evidence"],
 };
 
+const compactTagJsonSchema = {
+  type: "object",
+  properties: {
+    tag: { type: "string" },
+    confidence: { type: "number" },
+    evidenceIndexes: { type: "array", items: { type: "integer" }, minItems: 1 },
+  },
+  required: ["tag", "confidence", "evidenceIndexes"],
+};
+
 const responseJsonSchema = {
   type: "object",
   properties: {
@@ -137,10 +171,10 @@ const responseJsonSchema = {
         type: "object",
         properties: {
           name: { type: "string" },
-          tags: { type: "array", items: tagJsonSchema },
           evidence: { type: "array", items: pageEvidenceJsonSchema },
+          tags: { type: "array", items: compactTagJsonSchema },
         },
-        required: ["name", "tags", "evidence"],
+        required: ["name", "evidence", "tags"],
       },
     },
     catalogTags: { type: "array", items: tagJsonSchema },
@@ -413,6 +447,10 @@ export function parseGeminiCatalogResponse(
       throw new Error("Gemini returned an out-of-range source page.");
     }
   }
+  if ("catalogTags" in parsed.data && parsed.data.catalogTags?.some((tag) =>
+    tag.evidence.some((item) => item.pageNumber > totalPages))) {
+    throw new Error("Gemini returned an out-of-range source page.");
+  }
   return parsed.data;
 }
 
@@ -437,10 +475,13 @@ Inspect the table of contents, headings, and product pages. Use the first three
 pages only for TOC/product section hints and the last three for supplier context.
 Extract distinct products and short singular product-category tags evidenced by
 each product. Do not extract SKUs, attributes, descriptions, or images.
-Return for each product: name, tags, and evidence with 1-based physical page numbers
-and verbatim excerpts. Each tag is a short English name such as "Massage Chair".
-Return catalogTags as confirmed product tags plus TOC hints. Return tocHints with
-sectionName, inferredTag, and pages. No inferred tags from distant sections.
+For each product, give evidence with 1-based physical page numbers and short verbatim
+excerpts. For each tag, evidenceIndexes references the zero-based indexes of that
+product's evidence supporting that tag. Share evidence entries when appropriate.
+Each tag is a short English name such as "Massage Chair".
+Return catalogTags only for TOC hints not represented by product tags; provide
+evidence for each. Return tocHints with sectionName, inferredTag, and pages.
+No inferred tags from distant sections.
 No weak evidence. Confidence is from 0 to 1.
 Do not return tag IDs or French translations.`;
 
@@ -559,11 +600,35 @@ function logAnalysisFailure(
   log?.error(details, "Catalog analysis operation failed");
 }
 
+function logTokenUsage(
+  log: Pick<FastifyBaseLogger, "info" | "warn"> | undefined,
+  usage: GenerateContentResponseUsageMetadata | undefined,
+  extractionJobId: string | undefined,
+  prompt: "supplier" | "tags",
+  model: string,
+): void {
+  if (!log) return;
+  if (!usage) {
+    log.warn({ extractionJobId, prompt, model }, "Gemini token usage unavailable");
+    return;
+  }
+  log.info({
+    extractionJobId,
+    prompt,
+    model,
+    promptTokens: usage.promptTokenCount ?? null,
+    outputTokens: usage.candidatesTokenCount ?? null,
+    thinkingTokens: usage.thoughtsTokenCount ?? null,
+    cachedTokens: usage.cachedContentTokenCount ?? null,
+    totalTokens: usage.totalTokenCount ?? null,
+  }, "Gemini catalog analysis token usage");
+}
+
 export function createGeminiCatalogAnalyzer(
   apiKey: string,
   model: string,
   limitedFetch: typeof fetch,
-  log?: Pick<FastifyBaseLogger, "error">,
+  log?: Pick<FastifyBaseLogger, "error" | "info" | "warn">,
 ): CatalogAnalyzer {
   const client = new GoogleGenAI({ apiKey, httpOptions: { fetch: limitedFetch, timeout: 120_000, retryOptions: { attempts: 1 } } });
   return async (pdf, totalPages, prompt = "supplier", extractionJobId) => {
@@ -608,6 +673,7 @@ export function createGeminiCatalogAnalyzer(
           logAnalysisFailure(log, extractionJobId, "supplier_generate", error);
           throw providerError(error);
         }
+        logTokenUsage(log, response.usageMetadata, extractionJobId, prompt, model);
         return parseGeminiCatalogResponse(response.text, response.candidates?.[0]?.finishReason, totalPages, prompt);
       }
     }
@@ -647,7 +713,12 @@ export function createGeminiCatalogAnalyzer(
           response = await client.models.generateContent({
             model,
             contents: [{ role: "user", parts: [{ text: promptWithTags(prompt) }, createPartFromUri(file.uri, "application/pdf")] }],
-            config: { httpOptions: { timeout: 600_000, retryOptions: { attempts: 1 } }, responseMimeType: "application/json", responseJsonSchema },
+            config: {
+              httpOptions: { timeout: 600_000, retryOptions: { attempts: 1 } },
+              responseMimeType: "application/json",
+              responseJsonSchema,
+              ...(model === "gemini-3.1-flash-lite" ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
+            },
           });
         } catch (error) {
           const retryDelay = retryDelays[attempt];
@@ -658,6 +729,7 @@ export function createGeminiCatalogAnalyzer(
           logAnalysisFailure(log, extractionJobId, "tags_generate", error);
           throw providerError(error);
         }
+        logTokenUsage(log, response.usageMetadata, extractionJobId, prompt, model);
         return parseGeminiCatalogResponse(response.text, response.candidates?.[0]?.finishReason, totalPages, prompt);
       }
       };
@@ -759,7 +831,17 @@ export async function processGeminiCatalogExtraction(
         ...product,
         tags: "tags" in product && Array.isArray(product.tags) ? resolveTags(product.tags) : [],
       })) as typeof products;
-      catalogTags = Array.isArray(catalogTags) ? resolveTags(catalogTags) : [];
+      const allCatalogTags = [
+        ...resolveTags(catalogTags),
+        ...products.flatMap((product) => "tags" in product && Array.isArray(product.tags) ? product.tags : []),
+      ];
+      const uniqueCatalogTags = new Map<string, Prisma.InputJsonObject>();
+      for (const tag of allCatalogTags) {
+        if (typeof tag.en === "string" && !uniqueCatalogTags.has(nameKeyOf(tag.en))) {
+          uniqueCatalogTags.set(nameKeyOf(tag.en), tag);
+        }
+      }
+      catalogTags = [...uniqueCatalogTags.values()];
     }
     const results = {
       catalog: analyzed.catalog ?? null,

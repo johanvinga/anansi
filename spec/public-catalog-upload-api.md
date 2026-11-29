@@ -168,11 +168,12 @@ Use the existing `{ "error": { "code", "message", "details" } }` envelope.
 | 400 | `VALIDATION_ERROR` | Missing file, invalid name, unsupported or duplicate fields, malformed multipart. |
 | 401 | `UNAUTHENTICATED` | Missing, malformed, invalid, or inactive-account credentials; include `WWW-Authenticate: Basic realm="catalog-upload", charset="UTF-8"`. |
 | 403 | `FORBIDDEN` | Insufficient role, required password change, or rejected browser-origin request. |
-| 409 | `CONFLICT` | An idempotency key was already used with different upload content or metadata. |
+| 409 | `CONFLICT` | The PDF is already in a catalog, or an idempotency key was used with different upload content or metadata. Duplicate-PDF errors include the existing ID in `details` under `catalogId`. |
 | 413 | `PAYLOAD_TOO_LARGE` | File exceeds the configured limit. |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | File MIME type or signature is not PDF. |
 | 429 | `RATE_LIMITED` | Authentication attempt throttled; return `Retry-After`. |
 | 500 | `INTERNAL_ERROR` | Unexpected storage, database, or server error. |
+| 503 | `STORAGE_UNAVAILABLE` | An existing catalog file could not be checked for duplication, or previous file cleanup is pending. |
 
 Clients may send `Idempotency-Key` with a stable 16–128 character value using
 letters, numbers, dots, underscores, colons, or hyphens. The key is scoped to
@@ -182,7 +183,9 @@ Reusing a key for different filename, name, or PDF content returns `409`.
 Concurrent requests with the same key create only one catalog. The included
 PowerShell script derives a deterministic key from the file bytes and upload
 metadata, so rerunning a CSV safely replays completed uploads rather than
-creating duplicates. Omitting the header retains the non-idempotent behavior.
+creating duplicates. Other uploads of byte-identical PDFs are rejected even
+when names, filenames, suppliers, or idempotency keys differ. Manual re-analysis
+of an existing catalog remains available.
 
 ## Security and operations
 

@@ -90,7 +90,7 @@ describe("global catalogs list", () => {
       .set(unsafeHeaders(adminCookie))
       .field("name", name);
     if (options.version !== undefined) req.field("version", options.version);
-    const res = await req.attach("file", PDF, { filename: options.filename ?? "catalog.pdf" });
+    const res = await req.attach("file", Buffer.concat([PDF, Buffer.from(name)]), { filename: options.filename ?? "catalog.pdf" });
     const { catalog } = res.body as { catalog: CatalogItem };
     if (res.status !== 201) throw new Error(`catalog upload failed: ${res.status} ${JSON.stringify(res.body)}`);
     return catalog;

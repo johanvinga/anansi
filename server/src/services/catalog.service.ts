@@ -430,6 +430,7 @@ export async function uploadCatalog(
 
   const idempotencyKey = options.idempotencyKey;
   const uploaderId = request.actor.userId;
+  const contentHash = createHash("sha256").update(file.buffer).digest("hex");
   if (idempotencyKey && !uploaderId) {
     throw new Error("Idempotent catalog uploads require an authenticated uploader.");
   }
@@ -439,7 +440,7 @@ export async function uploadCatalog(
       .update(JSON.stringify([
         sanitizeFileName(file.originalFileName),
         name,
-        createHash("sha256").update(file.buffer).digest("hex"),
+        contentHash,
       ]))
       .digest("hex");
     const existing = await deps.db.catalog.findFirst({
@@ -484,12 +485,13 @@ export async function uploadCatalog(
   let saved: Awaited<ReturnType<typeof createCatalogWithExtractionJob>>;
   try {
     saved = await createCatalogWithExtractionJob(
-      deps.db,
+      deps,
       request,
       supplierId,
       file,
       { ...metadata, name },
       storageKey,
+      contentHash,
       idempotencyKey ? { idempotencyKey, requestHash: requestHash! } : undefined,
     );
   } catch (error) {
@@ -513,8 +515,7 @@ export async function uploadCatalog(
     await removeStoredFiles(deps.storage, [storageKey], deps.log);
     throw error;
   }
-  const catalog = await deps.db.catalog.findUniqueOrThrow({ where: { id: saved.catalog.id }, include: catalogInclude });
-  return { catalog: toCatalogDto(catalog), replayed: false };
+  return { catalog: toCatalogDto(saved.catalog), replayed: saved.replayed };
 }
 
 function storageUuid(userId: string, idempotencyKey: string, requestHash: string): string {
@@ -529,7 +530,7 @@ function storageUuid(userId: string, idempotencyKey: string, requestHash: string
 }
 
 async function createCatalogWithExtractionJob(
-  db: Database,
+  deps: CatalogDeps,
   request: AuditRequestContext,
   supplierId: string | null,
   file: UploadedFile,
@@ -537,12 +538,54 @@ async function createCatalogWithExtractionJob(
     name: string;
   },
   storageKey: string,
+  contentHash: string,
   idempotency?: {
     idempotencyKey: string;
     requestHash: string;
   },
 ) {
-  return db.$transaction(async (tx) => {
+  return deps.db.$transaction(async (tx) => {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${contentHash}, 0))`;
+  if (idempotency) {
+    const existing = await tx.catalog.findFirst({
+      where: { uploadedById: request.actor.userId, uploadIdempotencyKey: idempotency.idempotencyKey },
+      include: catalogInclude,
+    });
+    if (existing) {
+      if (existing.uploadRequestHash !== idempotency.requestHash) {
+        throw errors.conflict("This idempotency key was already used for a different upload.");
+      }
+      return { catalog: existing, replayed: true };
+    }
+  }
+  const duplicateError = (catalog: { id: string; name: string }) =>
+    new AppError(409, "CONFLICT", `This PDF is already uploaded as "${catalog.name}" (catalog ID: ${catalog.id}).`, [
+      { field: "catalogId", message: catalog.id },
+    ]);
+  const duplicate = await tx.catalog.findFirst({
+    where: { sizeBytes: BigInt(file.buffer.byteLength), contentHash },
+    select: { id: true, name: true },
+    orderBy: { createdAt: "asc" },
+  });
+  if (duplicate) throw duplicateError(duplicate);
+  const legacyCatalogs = await tx.catalog.findMany({
+    where: { sizeBytes: BigInt(file.buffer.byteLength), contentHash: null },
+    select: { id: true, name: true, storageKey: true },
+    orderBy: { id: "asc" },
+  });
+  for (const catalog of legacyCatalogs) {
+    let existingHash: string;
+    try {
+      const hash = createHash("sha256");
+      for await (const chunk of deps.storage.openRead(catalog.storageKey)) hash.update(chunk as Buffer);
+      existingHash = hash.digest("hex");
+    } catch (error) {
+      deps.log.error({ catalogId: catalog.id, errorName: error instanceof Error ? error.name : "UnknownError" }, "Could not check existing catalog for duplicates");
+      throw new AppError(503, "STORAGE_UNAVAILABLE", "Could not check existing catalog files for duplicates. Try again later.");
+    }
+    if (existingHash === contentHash) throw duplicateError(catalog);
+    await tx.$executeRaw`UPDATE catalogs SET content_hash = ${existingHash} WHERE id = ${catalog.id}::uuid AND content_hash IS NULL`;
+  }
   if (supplierId) await assertSupplierExists(tx, supplierId);
   const tagIds = await resolveTagIds(tx, request, metadata.tags ?? []);
   const row = await tx.catalog.create({
@@ -557,6 +600,7 @@ async function createCatalogWithExtractionJob(
       uploadedById: request.actor.userId,
       uploadIdempotencyKey: idempotency?.idempotencyKey,
       uploadRequestHash: idempotency?.requestHash,
+      contentHash,
       analysisStatus: "not_processed",
       tags: { create: tagIds.map((tagId) => ({ tagId })) },
     },
@@ -579,8 +623,8 @@ async function createCatalogWithExtractionJob(
       },
     ),
   });
-  return { catalog: row };
-  });
+  return { catalog: row, replayed: false };
+  }, { timeout: 120_000 });
 }
 
 

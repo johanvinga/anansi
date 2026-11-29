@@ -113,6 +113,64 @@ describe("public catalog upload", () => {
     expect(await readdir(path.join(uploadDir, "catalogs"))).toHaveLength(1);
   });
 
+  it("rejects the same PDF across upload endpoints regardless of filename or metadata", async () => {
+    const first = await upload();
+    const cookie = await loginCookie(app, ADMIN);
+    const duplicate = await request(app.server).post("/api/v1/catalogs")
+      .set(unsafeHeaders(cookie)).field("name", "Another name")
+      .attach("file", PDF, { filename: "other.pdf", contentType: "application/pdf" });
+    expect(first.status).toBe(201);
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error).toMatchObject({
+      code: "CONFLICT",
+      details: [{ field: "catalogId", message: first.body.catalog.id }],
+    });
+    expect(duplicate.body.error.message).toContain(first.body.catalog.id);
+    expect(await db.catalog.count()).toBe(1);
+    expect(await db.catalogExtractionJob.count()).toBe(2);
+    expect(await db.auditLog.count({ where: { action: "CATALOG_UPLOAD" } })).toBe(1);
+    expect(await readdir(path.join(uploadDir, "catalogs"))).toHaveLength(1);
+  });
+
+  it("rejects duplicate legacy files and allows different bytes of the same size", async () => {
+    const first = await upload();
+    const legacy = await db.catalog.update({ where: { id: first.body.catalog.id }, data: { contentHash: null } });
+    const duplicate = await upload(ADMIN, "other.pdf");
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body.error.details[0].message).toBe(first.body.catalog.id);
+    const different = Buffer.from(PDF);
+    different[different.length - 2] = 65;
+    expect((await upload(ADMIN, "different.pdf", different)).status).toBe(201);
+    const backfilled = await db.catalog.findUniqueOrThrow({ where: { id: first.body.catalog.id } });
+    expect(backfilled.contentHash).not.toBeNull();
+    expect(backfilled.updatedAt).toEqual(legacy.updatedAt);
+  });
+
+  it("serializes concurrent uploads of identical PDFs with different idempotency keys", async () => {
+    const results = await Promise.all([
+      upload().set("Idempotency-Key", "v1-concurrent-duplicate-one"),
+      upload().set("Idempotency-Key", "v1-concurrent-duplicate-two"),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([201, 409]);
+    const created = results.find((result) => result.status === 201)!;
+    const conflict = results.find((result) => result.status === 409)!;
+    expect(conflict.body.error.details[0].message).toBe(created.body.catalog.id);
+    expect(await db.catalog.count()).toBe(1);
+    expect(await db.catalogExtractionJob.count()).toBe(2);
+    expect(await readdir(path.join(uploadDir, "catalogs"))).toHaveLength(1);
+  });
+
+  it("fails closed if a same-size legacy catalog cannot be read", async () => {
+    const first = await upload();
+    const row = await db.catalog.update({ where: { id: first.body.catalog.id }, data: { contentHash: null } });
+    await createLocalAssetStorage(uploadDir).remove(row.storageKey);
+    const res = await upload(ADMIN, "other.pdf");
+    expect(res.status).toBe(503);
+    expect(res.body.error.code).toBe("STORAGE_UNAVAILABLE");
+    expect(await db.catalog.count()).toBe(1);
+    expect(await readdir(path.join(uploadDir, "catalogs"))).toHaveLength(0);
+  });
+
   it("finishes pending file cleanup before reusing a deleted catalog's idempotency key", async () => {
     const key = "v1-reupload-after-delete";
     const first = await upload().set("Idempotency-Key", key);
@@ -157,16 +215,16 @@ describe("public catalog upload", () => {
     const named = await upload().field("name", "  My catalog  ");
     expect(named.status).toBe(201);
     expect(named.body.catalog.name).toBe("My catalog");
-    const fallback = await upload(ADMIN, ".pdf");
+    const fallback = await upload(ADMIN, ".pdf", Buffer.concat([PDF, Buffer.from("fallback")]));
     expect(fallback.status).toBe(201);
     expect(fallback.body.catalog.name).toBe("Catalog");
-    const long = await upload(ADMIN, `${"a".repeat(220)}.pdf`);
+    const long = await upload(ADMIN, `${"a".repeat(220)}.pdf`, Buffer.concat([PDF, Buffer.from("long")]));
     expect(long.status).toBe(201);
     expect(long.body.catalog.name).toBe("a".repeat(200));
-    const unicode = await upload(ADMIN, "catalogue-é.pdf");
+    const unicode = await upload(ADMIN, "catalogue-é.pdf", Buffer.concat([PDF, Buffer.from("unicode")]));
     expect(unicode.status).toBe(201);
     expect(unicode.body.catalog.name).toBe("catalogue-é");
-    const surrogate = await upload(ADMIN, `${"a".repeat(199)}😀.pdf`);
+    const surrogate = await upload(ADMIN, `${"a".repeat(199)}😀.pdf`, Buffer.concat([PDF, Buffer.from("surrogate")]));
     expect(surrogate.status).toBe(201);
     expect(surrogate.body.catalog.name).toBe("a".repeat(199));
   });
@@ -327,9 +385,10 @@ describe("public catalog upload", () => {
   it("shares account throttling with login, limits failures by IP, and does not limit successes", async () => {
     const limited = await createTestApp(db, { uploadDir, loginRateLimit: 2 });
     try {
+      let uploadNumber = 0;
       const call = (email: string, password: string) => request(limited.server).post(endpoint)
         .set("X-Catalog-Upload", "1").auth(email, password)
-        .attach("file", PDF, { filename: "a.pdf", contentType: "application/pdf" });
+        .attach("file", Buffer.concat([PDF, Buffer.from(String(uploadNumber++))]), { filename: "a.pdf", contentType: "application/pdf" });
       expect((await call(ADMIN.email, ADMIN.password)).status).toBe(201);
       expect((await call(ADMIN.email, ADMIN.password)).status).toBe(201);
       expect((await call(ADMIN.email, "wrong")).status).toBe(401);

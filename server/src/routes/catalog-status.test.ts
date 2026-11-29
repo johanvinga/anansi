@@ -67,7 +67,7 @@ describe("catalog analysis status and recent views", () => {
       .post("/api/v1/catalogs")
       .set(unsafeHeaders(adminCookie))
       .field("name", name)
-      .attach("file", PDF, { filename: `${name}.pdf`, contentType: "application/pdf" });
+      .attach("file", Buffer.concat([PDF, Buffer.from(name)]), { filename: `${name}.pdf`, contentType: "application/pdf" });
     expect(res.status).toBe(201);
     return (res.body as { catalog: { id: string } }).catalog.id;
   }
@@ -108,6 +108,39 @@ describe("catalog analysis status and recent views", () => {
     await runAnalysis(catalogId, "supplier");
     await runAnalysis(catalogId, "tags");
     expect(await statusOf(catalogId)).toBe("processed");
+  });
+
+  it("includes product tags in the catalog tag review without duplicate names", async () => {
+    const catalogId = await uploadCatalog("Tag evidence");
+    const job = await db.catalogExtractionJob.create({ data: { catalogId, prompt: "tags" } });
+    const storage = {
+      openRead: async function* () { yield PDF; },
+    } as unknown as AssetStorage;
+    const evidence = [{ pageNumber: 1, excerpt: "Chair" }];
+    await processGeminiCatalogExtraction(job.id, { db, storage, maxPages: 10 }, async () => ({
+      supplier: null,
+      catalogTags: [{ en: "Desk", fr: "Desk", confidence: 0.8, evidence }],
+      products: [
+        { name: "Chair", evidence, tags: [{ en: "Chair", fr: "Chair", confidence: 0.9, evidence }] },
+        { name: "Second chair", evidence, tags: [{ en: "chair", fr: "chair", confidence: 0.8, evidence }] },
+      ],
+    }), "tags");
+    const completed = await db.catalogExtractionJob.findUniqueOrThrow({ where: { id: job.id } });
+    expect(completed.results).toMatchObject({
+      catalogTags: [
+        { en: "Desk", evidence },
+        { en: "Chair", evidence },
+      ],
+    });
+    const review = await request(app.server)
+      .get(`/api/v1/catalogs/${catalogId}/extraction/${job.id}/tag-review`)
+      .set("Cookie", adminCookie);
+    expect(review.status).toBe(200);
+    expect(review.body.catalogTags).toMatchObject([
+      { name: { en: "Desk" }, evidence },
+      { name: { en: "Chair" }, evidence },
+    ]);
+    expect(review.body.products[0].tags[0]).toMatchObject({ name: { en: "Chair" }, evidence });
   });
 
   it("keeps a catalog processed when the supplier analysis is rerun after categories", async () => {
