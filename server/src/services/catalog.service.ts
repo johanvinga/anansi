@@ -726,6 +726,7 @@ export async function startCatalogExtraction(
       where: { catalogId, prompt, status: { in: ["queued", "processing"] } },
       orderBy: { createdAt: "desc" },
     });
+    if (promptJob?.batchChunkId) throw errors.conflict("A batch analysis is already pending for this catalog.");
     if (promptJob?.status === "processing") throw errors.conflict(`${prompt === "supplier" ? "Supplier" : "Tag"} analysis is already running.`);
     if (!promptJob) {
       const previousImages = await tx.catalogImageCandidate.findMany({

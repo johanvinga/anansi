@@ -137,7 +137,7 @@ const catalogJsonSchema = {
   required: ["name"],
 };
 
-const tagsResponseJsonSchema = {
+export const tagsResponseJsonSchema = {
   type: "object",
   properties: { tags: { type: "array", items: { type: "string" } } },
   required: ["tags"],
@@ -157,7 +157,7 @@ const evidenceJsonSchema = {
   anyOf: [requiredEvidenceJsonSchema, { type: "null" }],
 };
 
-const supplierResponseJsonSchema = {
+export const supplierResponseJsonSchema = {
   type: "object",
   properties: {
     catalog: catalogJsonSchema,
@@ -472,6 +472,31 @@ export function selectedPromptAPages(totalPages: number): number[] {
   ])].filter((pageNumber) => pageNumber >= 1 && pageNumber <= totalPages).sort((a, b) => a - b);
 }
 
+export type SupplierRequestPart = { text: string } | { inlineData: { data: string; mimeType: "image/png" } };
+
+/** Builds the Prompt A request parts (prompt, OCR hints, page images); shared by the interactive and batch paths. */
+export function buildSupplierParts(pages: PromptAPageImage[]): SupplierRequestPart[] {
+  const parts: SupplierRequestPart[] = [
+    { text: `${promptWithTags("supplier")}\nSelected physical PDF pages: ${pages.map((page) => page.pageNumber).join(", ")}. Inspect only the supplied page images. Do not cite a page unless the corresponding selected image visibly supports it.` },
+  ];
+  for (const page of pages) {
+    parts.push(
+      { text: `OCR hint for physical page ${page.pageNumber}:\n${page.ocrText || "(no OCR text)"}` },
+      { inlineData: { data: page.data.toString("base64"), mimeType: "image/png" } },
+    );
+  }
+  return parts;
+}
+
+/** Generation config for the tags prompt; shared by the interactive and batch paths. */
+export function tagsGenerationConfig(model: string): Record<string, unknown> {
+  return {
+    responseMimeType: "application/json",
+    responseJsonSchema: tagsResponseJsonSchema,
+    ...(model === "gemini-3.1-flash-lite" ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
+  };
+}
+
 export async function renderPromptAPageImages(pdf: Buffer): Promise<{ totalPages: number; pages: PromptAPageImage[] }> {
   const loadingTask = getDocument({ data: new Uint8Array(pdf) });
   let document;
@@ -612,20 +637,7 @@ export function createGeminiCatalogAnalyzer(
       for (let attempt = 0; ; attempt++) {
         let response;
         try {
-          const parts: { text: string }[] | ({ text: string } | { inlineData: { data: string; mimeType: "image/png" } })[] =
-            [{ text: `${promptWithTags(prompt)}\nSelected physical PDF pages: ${rendered.pages.map((page) => page.pageNumber).join(", ")}. Inspect only the supplied page images. Do not cite a page unless the corresponding selected image visibly supports it.` }];
-          for (const page of rendered.pages) {
-            (parts as ({ text: string } | { inlineData: { data: string; mimeType: "image/png" } })[])
-              .push(
-                { text: `OCR hint for physical page ${page.pageNumber}:\n${page.ocrText || "(no OCR text)"}` },
-                {
-                  inlineData: {
-                    data: page.data.toString("base64"),
-                    mimeType: "image/png",
-                  },
-                },
-              );
-          }
+          const parts = buildSupplierParts(rendered.pages);
           response = await client.models.generateContent({
             model,
             contents: [{ role: "user", parts }],
@@ -682,9 +694,7 @@ export function createGeminiCatalogAnalyzer(
             contents: [{ role: "user", parts: [{ text: promptWithTags(prompt) }, createPartFromUri(file.uri, "application/pdf")] }],
             config: {
               httpOptions: { timeout: 600_000, retryOptions: { attempts: 1 } },
-              responseMimeType: "application/json",
-              responseJsonSchema: tagsResponseJsonSchema,
-              ...(model === "gemini-3.1-flash-lite" ? { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } } : {}),
+              ...tagsGenerationConfig(model),
             },
           });
         } catch (error) {
@@ -719,6 +729,116 @@ export function createGeminiCatalogAnalyzer(
   };
 }
 
+/** Reads a catalog PDF from storage, enforcing the extraction size limit. */
+export async function readCatalogPdf(storage: AssetStorage, storageKey: string, maxBytes: number): Promise<Buffer> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of storage.openRead(storageKey)) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += data.length;
+    if (bytes > maxBytes) throw new Error("Catalog PDF exceeds the extraction size limit.");
+    chunks.push(data);
+  }
+  return Buffer.concat(chunks, bytes);
+}
+
+/** Counts PDF pages, enforcing the configured page limit. */
+export async function countCatalogPages(buffer: Buffer, maxPages: number): Promise<number> {
+  const loadingTask = getDocument({ data: new Uint8Array(buffer) });
+  try {
+    const document = await loadingTask.promise;
+    if (document.numPages > maxPages) throw new Error(`Catalog has ${document.numPages} pages; the configured limit is ${maxPages}.`);
+    return document.numPages;
+  } finally {
+    await loadingTask.destroy();
+  }
+}
+
+/**
+ * Persists a parsed analysis result: resolves tag names against the dictionary, stores the job
+ * results, advances the catalog status, and auto-applies the outcome. Shared by the interactive
+ * worker and the Gemini Batch ingestion path.
+ */
+export async function saveCatalogAnalysisResults(
+  db: Database,
+  job: { id: string; catalogId: string },
+  prompt: "supplier" | "tags",
+  analyzed: GeminiCatalogResult,
+  totalPages: number,
+  log?: FastifyBaseLogger,
+): Promise<void> {
+  let products = "products" in analyzed && Array.isArray(analyzed.products) ? analyzed.products : [];
+  let catalogTags: Prisma.InputJsonObject[] = "catalogTags" in analyzed && Array.isArray(analyzed.catalogTags)
+    ? analyzed.catalogTags
+    : [];
+  if (prompt === "tags") {
+    const tagRows: CatalogTagDictionaryRow[] = await db.tag.findMany({
+      where: { isArchived: false },
+      select: { id: true, nameEn: true, nameFr: true, nameKey: true, isArchived: true },
+    });
+    const resolveTags = (tags: unknown[]): Prisma.InputJsonObject[] => tags.flatMap((tag) => {
+      if (!tag || typeof tag !== "object") return [];
+      const record = tag as {
+        tag?: unknown;
+        en?: unknown;
+        fr?: unknown;
+        confidence: number | null;
+        evidence: { pageNumber: number; excerpt: string }[];
+      };
+      const name = typeof record.tag === "string"
+        ? record.tag
+        : typeof record.en === "string"
+          ? record.en
+          : "";
+      if (!name) return [];
+      const match = resolveCatalogTagName(name, tagRows);
+      return [{
+        en: match?.nameEn ?? name,
+        fr: match?.nameFr ?? (typeof record.fr === "string" && record.fr !== record.en ? record.fr : name),
+        confidence: record.confidence,
+        evidence: record.evidence,
+      }];
+    });
+    products = products.map((product) => ({
+      ...product,
+      tags: "tags" in product && Array.isArray(product.tags) ? resolveTags(product.tags) : [],
+    })) as typeof products;
+    const allCatalogTags = [
+      ...resolveTags(catalogTags),
+      ...products.flatMap((product) => "tags" in product && Array.isArray(product.tags) ? product.tags : []),
+    ];
+    const uniqueCatalogTags = new Map<string, Prisma.InputJsonObject>();
+    for (const tag of allCatalogTags) {
+      if (typeof tag.en === "string" && !uniqueCatalogTags.has(nameKeyOf(tag.en))) {
+        uniqueCatalogTags.set(nameKeyOf(tag.en), tag);
+      }
+    }
+    catalogTags = [...uniqueCatalogTags.values()];
+  }
+  const results = {
+    catalog: "catalog" in analyzed ? analyzed.catalog ?? null : null,
+    products,
+    ...(prompt === "tags" ? { catalogTags } : {}),
+    supplier: analyzed.supplier ?? null,
+    pages: Array.from({ length: totalPages }, (_, index) => ({ pageNumber: index + 1, textSource: "gemini", confidence: null })),
+  } satisfies Prisma.InputJsonObject;
+  await db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${job.catalogId}::uuid FOR UPDATE`;
+    await tx.catalogExtractionJob.update({
+      where: { id: job.id },
+      data: { status: "processed", stage: "completed", progress: 100, currentPage: totalPages, totalPages, productsIdentified: products.length, results, processingError: null, completedAt: new Date() },
+    });
+    const categoriesAnalyzed = prompt === "tags" || await tx.catalogExtractionJob.count({
+      where: { catalogId: job.catalogId, prompt: "tags", status: "processed" },
+    }) > 0;
+    await tx.catalog.update({
+      where: { id: job.catalogId },
+      data: { analysisStatus: categoriesAnalyzed ? "processed" : "metadata_only" },
+    });
+  }, { timeout: 120_000 });
+  await autoApplyCatalogAnalysis(db, job.id, log);
+}
+
 export async function processGeminiCatalogExtraction(
   extractionJobId: string,
   deps: { db: Database; storage: AssetStorage; maxPages: number; maxBytes?: number; log?: FastifyBaseLogger },
@@ -737,102 +857,17 @@ export async function processGeminiCatalogExtraction(
     }),
     deps.db.catalog.update({ where: { id: job.catalogId }, data: { analysisStatus: "processing" } }),
   ]);
-  const maxBytes = deps.maxBytes ?? 50 * 1024 * 1024;
-  const chunks: Buffer[] = [];
-  let bytes = 0;
-  for await (const chunk of deps.storage.openRead(job.catalog.storageKey)) {
-    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    bytes += data.length;
-    if (bytes > maxBytes) throw new Error("Catalog PDF exceeds the extraction size limit.");
-    chunks.push(data);
-  }
-  const buffer = Buffer.concat(chunks, bytes);
-  const loadingTask = getDocument({ data: new Uint8Array(buffer) });
-  try {
-    const document = await loadingTask.promise;
-    const totalPages = document.numPages;
-    if (totalPages > deps.maxPages) throw new Error(`Catalog has ${totalPages} pages; the configured limit is ${deps.maxPages}.`);
-    await deps.db.catalogExtractionJob.update({
-      where: { id: job.id },
-      data: { stage: "analyzing", progress: 5, currentPage: 0, totalPages },
-    });
-    const analyzed = await analyzeCatalog(
-      buffer,
-      totalPages,
-      prompt,
-      job.id,
-    );
-    let products = "products" in analyzed && Array.isArray(analyzed.products) ? analyzed.products : [];
-    let catalogTags: Prisma.InputJsonObject[] = "catalogTags" in analyzed && Array.isArray(analyzed.catalogTags)
-      ? analyzed.catalogTags
-      : [];
-    if (prompt === "tags") {
-      const tagRows: CatalogTagDictionaryRow[] = await deps.db.tag.findMany({
-        where: { isArchived: false },
-        select: { id: true, nameEn: true, nameFr: true, nameKey: true, isArchived: true },
-      });
-      const resolveTags = (tags: unknown[]): Prisma.InputJsonObject[] => tags.flatMap((tag) => {
-        if (!tag || typeof tag !== "object") return [];
-        const record = tag as {
-          tag?: unknown;
-          en?: unknown;
-          fr?: unknown;
-          confidence: number | null;
-          evidence: { pageNumber: number; excerpt: string }[];
-        };
-        const name = typeof record.tag === "string"
-          ? record.tag
-          : typeof record.en === "string"
-            ? record.en
-            : "";
-        if (!name) return [];
-        const match = resolveCatalogTagName(name, tagRows);
-        return [{
-          en: match?.nameEn ?? name,
-          fr: match?.nameFr ?? (typeof record.fr === "string" && record.fr !== record.en ? record.fr : name),
-          confidence: record.confidence,
-          evidence: record.evidence,
-        }];
-      });
-      products = products.map((product) => ({
-        ...product,
-        tags: "tags" in product && Array.isArray(product.tags) ? resolveTags(product.tags) : [],
-      })) as typeof products;
-      const allCatalogTags = [
-        ...resolveTags(catalogTags),
-        ...products.flatMap((product) => "tags" in product && Array.isArray(product.tags) ? product.tags : []),
-      ];
-      const uniqueCatalogTags = new Map<string, Prisma.InputJsonObject>();
-      for (const tag of allCatalogTags) {
-        if (typeof tag.en === "string" && !uniqueCatalogTags.has(nameKeyOf(tag.en))) {
-          uniqueCatalogTags.set(nameKeyOf(tag.en), tag);
-        }
-      }
-      catalogTags = [...uniqueCatalogTags.values()];
-    }
-    const results = {
-      catalog: "catalog" in analyzed ? analyzed.catalog ?? null : null,
-      products,
-      ...(prompt === "tags" ? { catalogTags } : {}),
-      supplier: analyzed.supplier ?? null,
-      pages: Array.from({ length: totalPages }, (_, index) => ({ pageNumber: index + 1, textSource: "gemini", confidence: null })),
-    } satisfies Prisma.InputJsonObject;
-    await deps.db.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${job.catalogId}::uuid FOR UPDATE`;
-      await tx.catalogExtractionJob.update({
-        where: { id: job.id },
-        data: { status: "processed", stage: "completed", progress: 100, currentPage: totalPages, totalPages, productsIdentified: products.length, results, processingError: null, completedAt: new Date() },
-      });
-      const categoriesAnalyzed = prompt === "tags" || await tx.catalogExtractionJob.count({
-        where: { catalogId: job.catalogId, prompt: "tags", status: "processed" },
-      }) > 0;
-      await tx.catalog.update({
-        where: { id: job.catalogId },
-        data: { analysisStatus: categoriesAnalyzed ? "processed" : "metadata_only" },
-      });
-    }, { timeout: 120_000 });
-    await autoApplyCatalogAnalysis(deps.db, job.id, deps.log);
-  } finally {
-    await loadingTask.destroy();
-  }
+  const buffer = await readCatalogPdf(deps.storage, job.catalog.storageKey, deps.maxBytes ?? 50 * 1024 * 1024);
+  const totalPages = await countCatalogPages(buffer, deps.maxPages);
+  await deps.db.catalogExtractionJob.update({
+    where: { id: job.id },
+    data: { stage: "analyzing", progress: 5, currentPage: 0, totalPages },
+  });
+  const analyzed = await analyzeCatalog(
+    buffer,
+    totalPages,
+    prompt,
+    job.id,
+  );
+  await saveCatalogAnalysisResults(deps.db, job, prompt, analyzed, totalPages, deps.log);
 }

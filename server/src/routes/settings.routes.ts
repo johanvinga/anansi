@@ -9,6 +9,7 @@ export function registerSettingsRoutes(app: FastifyInstance, config: AppConfig, 
     defaultCurrency: config.defaultCurrency,
     maxUploadMb: config.maxUploadMb,
     catalogExtractionEnabled: config.catalogExtractionEnabled,
+    catalogBatchEnabled: config.catalogExtractionEnabled && config.geminiBatchEnabled,
     currencies: CURRENCY_CODES,
   }));
 }

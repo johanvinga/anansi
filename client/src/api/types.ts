@@ -152,7 +152,22 @@ export interface Catalog {
   updatedAt: string;
 }
 
-export type CatalogAnalysisStatus = "not_processed" | "queued" | "processing" | "metadata_only" | "processed" | "failed";
+export type CatalogAnalysisStatus = "not_processed" | "queued" | "batch_queued" | "processing" | "metadata_only" | "processed" | "failed";
+
+export type CatalogBatchRunStatus = "pending" | "processing" | "completed" | "completed_with_errors" | "failed";
+
+export interface CatalogBatchRun {
+  id: string;
+  status: CatalogBatchRunStatus;
+  createdAt: string;
+  completedAt: string | null;
+  createdByEmail: string;
+  totalCatalogs: number;
+  totalJobs: number;
+  completedJobs: number;
+  failedJobs: number;
+  chunks: { prompt: "supplier" | "tags"; status: string }[];
+}
 
 export interface RecentCatalogView {
   id: string;
@@ -362,6 +377,7 @@ export interface AppSettings {
   defaultCurrency: string;
   maxUploadMb: number;
   catalogExtractionEnabled: boolean;
+  catalogBatchEnabled: boolean;
   currencies: string[];
 }
 

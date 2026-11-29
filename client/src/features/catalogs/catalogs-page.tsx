@@ -1,7 +1,7 @@
 ﻿import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { BookOpen, Download, Eye, MoreHorizontal, Pencil, Pin, ScanSearch, Sparkles, Trash2 } from "lucide-react";
+import { BookOpen, Download, Eye, History, MoreHorizontal, Pencil, Pin, ScanSearch, Sparkles, Trash2 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,13 +31,18 @@ import { catalogListKey, loadCatalogList } from "./catalog-list";
 import { UploadCatalogDialog } from "./upload-catalog-dialog";
 import { CatalogExtractionDialog } from "./catalog-extraction-dialog";
 import { CatalogEditDialog } from "./catalog-edit-dialog";
+import { BatchRunsPanel } from "./batch-runs-panel";
+import { PopulateModeDialog } from "./populate-mode-dialog";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { IconAction } from "../../components/icon-action";
 import { PinItemButton } from "../../components/pin-item-button";
 import { ShareItemButton } from "../../components/share-item-button";
 import { usePagedList, usePageClamp } from "../../lib/use-paged-list";
 
-const ANALYSIS_STATUSES: CatalogAnalysisStatus[] = ["not_processed", "queued", "processing", "metadata_only", "processed", "failed"];
+const ANALYSIS_STATUSES: CatalogAnalysisStatus[] = ["not_processed", "queued", "batch_queued", "processing", "metadata_only", "processed", "failed"];
+
+/** The batch option is only offered from this selection size (design decision Q4). */
+const BATCH_MIN_SELECTION = 5;
 
 interface CatalogActionsProps {
   catalog: CatalogWithSupplier;
@@ -156,9 +161,12 @@ export function CatalogsPage() {
   const [populating, setPopulating] = useState(false);
   const [populateError, setPopulateError] = useState<string | null>(null);
   const [populateNotice, setPopulateNotice] = useState<string | null>(null);
+  const [batchChoice, setBatchChoice] = useState<string[] | null>(null);
+  const [runsOpen, setRunsOpen] = useState(false);
   const queryClient = useQueryClient();
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: loadSettings });
   const analysisEnabled = settingsQuery.data?.catalogExtractionEnabled === true;
+  const batchEnabled = analysisEnabled && settingsQuery.data?.catalogBatchEnabled === true;
   const showAnalysisStatus = analysisEnabled || Boolean(status);
   function loadCatalogs(targetPage: number, size: number) {
     return loadCatalogList({ page: targetPage, pageSize: size, search, status, categoryIds });
@@ -188,7 +196,7 @@ export function CatalogsPage() {
   });
   const visibleItems = (result?.items ?? []).map((item) => ({ id: item.id, label: item.name }));
 
-  async function populate(ids: string[]) {
+  async function populate(ids: string[], mode: "immediate" | "batch" = "immediate") {
     setPopulating(true);
     setPopulateError(null);
     setPopulateNotice(null);
@@ -196,16 +204,32 @@ export function CatalogsPage() {
       const response = await apiRequest<{ results: { catalogId: string; outcome: string }[] }>(
         "POST",
         "/catalogs/populate",
-        { catalogIds: ids },
+        { catalogIds: ids, mode },
       );
       const queued = response.results.filter((item) => item.outcome === "queued").length;
-      setPopulateNotice(queued > 0 ? t("catalogs.populateQueued", { count: queued }) : t("catalogs.populateNothing"));
+      if (mode === "batch") {
+        setPopulateNotice(
+          queued > 0
+            ? t("catalogs.batchPopulateQueued", { count: queued, skipped: ids.length - queued })
+            : t("catalogs.populateNothing"),
+        );
+        if (queued > 0) setRunsOpen(true);
+      } else {
+        setPopulateNotice(queued > 0 ? t("catalogs.populateQueued", { count: queued }) : t("catalogs.populateNothing"));
+      }
+      setBatchChoice(null);
       await queryClient.invalidateQueries({ queryKey: ["catalogs"] });
     } catch (error) {
       setPopulateError(errorMessage(error));
     } finally {
       setPopulating(false);
     }
+  }
+
+  /** Opens the mode choice for large selections when batch is available; otherwise populates immediately. */
+  function startPopulate(ids: string[]) {
+    if (batchEnabled && ids.length >= BATCH_MIN_SELECTION) setBatchChoice(ids);
+    else void populate(ids);
   }
 
   async function deleteCatalog() {
@@ -236,6 +260,12 @@ export function CatalogsPage() {
               onChange={list.setSearchInput}
               onSearch={list.submitSearch}
             />
+            {isAdmin && batchEnabled ? (
+              <Button size="lg" variant={runsOpen ? "secondary" : "outline"} onClick={() => setRunsOpen((open) => !open)}>
+                <History />
+                {t("catalogs.batchRunsButton")}
+              </Button>
+            ) : null}
             {isAdmin ? (
               <Button size="lg" onClick={() => setUploadOpen(true)}>
                 {t("catalogs.uploadCatalog")}
@@ -273,6 +303,8 @@ export function CatalogsPage() {
           </div>
         ) : null}
 
+        {isAdmin && batchEnabled && runsOpen ? <BatchRunsPanel /> : null}
+
         {isAdmin ? (
           <BulkDeleteControls
             selection={bulk}
@@ -285,7 +317,7 @@ export function CatalogsPage() {
                 type="button"
                 variant="outline"
                 disabled={bulk.busy || populating}
-                onClick={() => void populate(bulk.selected.map((item) => item.id))}
+                onClick={() => startPopulate(bulk.selected.map((item) => item.id))}
               >
                 <Sparkles />{t("catalogs.populateSelected")}
               </Button>
@@ -383,6 +415,14 @@ export function CatalogsPage() {
         onConfirm={() => void deleteCatalog()}
         onCancel={() => setDeleting(null)}
       />
+      {batchChoice ? (
+        <PopulateModeDialog
+          count={batchChoice.length}
+          busy={populating}
+          onConfirm={(mode) => void populate(batchChoice, mode)}
+          onClose={() => setBatchChoice(null)}
+        />
+      ) : null}
       {analysisEnabled && reviewing ? (
         <CatalogExtractionDialog
           catalog={reviewing}

@@ -182,7 +182,7 @@ export async function buildApp(config: AppConfig, options: BuildAppOptions = {})
       registerCategoryRoutes(v1, db, guards);
       registerSupplierRoutes(v1, { db, config, storage, log: app.log }, guards);
       registerAssetRoutes(v1, { db, storage, log: app.log }, guards);
-      registerCatalogRoutes(v1, { db, storage, log: app.log, extractionQueue }, guards);
+      registerCatalogRoutes(v1, { db, storage, log: app.log, extractionQueue, batchEnabled: config.catalogExtractionEnabled && config.geminiBatchEnabled }, guards);
       registerPublicCatalogRoutes(v1, deps, { db, storage, log: app.log }, extractionQueue);
       registerAttributeSetRoutes(v1, db, guards);
       registerIndependentAttributeRoutes(v1, db, guards);

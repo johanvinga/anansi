@@ -27,6 +27,10 @@ import {
   populateUploadedCatalog,
 } from "../services/catalog-auto-populate.service.js";
 import {
+  createBatchPopulateRun,
+  listBatchRuns,
+} from "../services/catalog-batch.service.js";
+import {
   applyCatalogSupplierReview,
   applyCatalogTagReview,
   reviewCatalogSupplierAnalysis,
@@ -87,6 +91,7 @@ const startExtractionSchema = z.object({
 
 const populateSchema = z.object({
   catalogIds: z.array(uuidSchema).min(1).max(500),
+  mode: z.enum(["immediate", "batch"]).default("immediate"),
 });
 
 const tagReviewSchema = z.object({
@@ -131,6 +136,8 @@ const globalListQuerySchema = paginationSchema.extend({
 
 interface CatalogRouteDeps extends CatalogDeps {
   extractionQueue: CatalogExtractionQueue | undefined;
+  /** True when Gemini Batch populate is enabled in the configuration. */
+  batchEnabled: boolean;
 }
 
 export function registerCatalogRoutes(app: FastifyInstance, deps: CatalogRouteDeps, guards: Guards): void {
@@ -207,7 +214,17 @@ export function registerCatalogRoutes(app: FastifyInstance, deps: CatalogRouteDe
   app.post("/catalogs/populate", { preHandler: guards.requireAdmin }, async (request) => {
     if (!deps.extractionQueue) throw new AppError(503, "FEATURE_DISABLED", "Catalog analysis is disabled.");
     const body = parseInput(populateSchema, request.body);
+    if (body.mode === "batch") {
+      if (!deps.batchEnabled) throw new AppError(503, "FEATURE_DISABLED", "Batch catalog analysis is disabled.");
+      return createBatchPopulateRun(deps, context(request), body.catalogIds, deps.extractionQueue);
+    }
     return { results: await populateCatalogs(deps, context(request), body.catalogIds, deps.extractionQueue) };
+  });
+
+  app.get("/catalogs/batch-runs", { preHandler: guards.requireAdmin }, async (request) => {
+    if (!deps.batchEnabled) throw new AppError(503, "FEATURE_DISABLED", "Batch catalog analysis is disabled.");
+    const query = parseInput(paginationSchema, request.query);
+    return listBatchRuns(deps.db, context(request), query);
   });
 
   app.get("/catalogs/:catalogId/extraction", { preHandler: guards.requireUser }, async (request) => {

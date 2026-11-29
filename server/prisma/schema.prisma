@@ -20,10 +20,28 @@ enum AuditOutcome {
 enum CatalogAnalysisStatus {
   not_processed
   queued
+  /// Waiting in a Gemini Batch API run; results may take up to 24 hours (FR cost-optimized populate).
+  batch_queued
   processing
   /// Supplier metadata analysis completed; category (tags) analysis has not.
   metadata_only
   processed
+  failed
+}
+
+enum CatalogBatchRunStatus {
+  pending
+  processing
+  completed
+  completed_with_errors
+  failed
+}
+
+enum CatalogBatchChunkStatus {
+  pending
+  preparing
+  submitted
+  completed
   failed
 }
 
@@ -55,6 +73,7 @@ model User {
   suppliersCreated Supplier[]      @relation("SupplierCreatedBy")
   assetsUploaded   SupplierAsset[] @relation("AssetUploadedBy")
   catalogsUploaded Catalog[]       @relation("CatalogUploadedBy")
+  batchRunsCreated CatalogBatchRun[] @relation("CatalogBatchRunCreatedBy")
   pinnedItems      PinnedItem[]
   sentShares       SharedItem[]     @relation("SharedItemSender")
   receivedShares   SharedItem[]     @relation("SharedItemRecipient")
@@ -373,6 +392,10 @@ model CatalogExtractionJob {
   productsIdentified Int                   @default(0) @map("products_identified")
   processingError    String?               @map("processing_error") @db.Text
   results            Json?
+  /// Set when the job runs through a Gemini Batch API chunk instead of the interactive path.
+  batchChunkId       String?               @map("batch_chunk_id") @db.Uuid
+  /// Gemini Files API name of the PDF uploaded for a batched tags request; deleted after the chunk completes.
+  batchProviderFile  String?               @map("batch_provider_file") @db.VarChar(200)
   startedAt          DateTime?             @map("started_at") @db.Timestamptz(6)
   completedAt        DateTime?             @map("completed_at") @db.Timestamptz(6)
   createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
@@ -380,10 +403,57 @@ model CatalogExtractionJob {
 
   catalog Catalog @relation(fields: [catalogId], references: [id], onDelete: Cascade)
   images  CatalogImageCandidate[]
+  batchChunk CatalogBatchChunk? @relation(fields: [batchChunkId], references: [id], onDelete: SetNull)
 
   @@index([catalogId, createdAt])
   @@index([status, createdAt])
+  @@index([batchChunkId])
   @@map("catalog_extraction_jobs")
+}
+
+model CatalogBatchRun {
+  id             String                @id @default(uuid()) @db.Uuid
+  createdById    String?               @map("created_by_id") @db.Uuid
+  /// Kept as a copy so worker-side audit entries survive user deletion.
+  createdByEmail String                @map("created_by_email") @db.VarChar(254)
+  status         CatalogBatchRunStatus @default(pending)
+  totalCatalogs  Int                   @default(0) @map("total_catalogs")
+  totalJobs      Int                   @default(0) @map("total_jobs")
+  completedJobs  Int                   @default(0) @map("completed_jobs")
+  failedJobs     Int                   @default(0) @map("failed_jobs")
+  createdAt      DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
+  completedAt    DateTime?             @map("completed_at") @db.Timestamptz(6)
+
+  createdBy User?               @relation("CatalogBatchRunCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  chunks    CatalogBatchChunk[]
+
+  @@index([status, createdAt])
+  @@index([createdAt])
+  @@map("catalog_batch_runs")
+}
+
+model CatalogBatchChunk {
+  id              String                  @id @default(uuid()) @db.Uuid
+  runId           String                  @map("run_id") @db.Uuid
+  prompt          CatalogAnalysisPrompt
+  /// Chunks of the same run and prompt are submitted one at a time in this order to bound enqueued tokens.
+  sequence        Int
+  status          CatalogBatchChunkStatus @default(pending)
+  providerJobName String?                 @map("provider_job_name") @db.VarChar(200)
+  inputFileName   String?                 @map("input_file_name") @db.VarChar(200)
+  error           String?                 @db.Text
+  submittedAt     DateTime?               @map("submitted_at") @db.Timestamptz(6)
+  completedAt     DateTime?               @map("completed_at") @db.Timestamptz(6)
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime                @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  run  CatalogBatchRun        @relation(fields: [runId], references: [id], onDelete: Cascade)
+  jobs CatalogExtractionJob[]
+
+  @@index([runId, sequence])
+  @@index([status])
+  @@map("catalog_batch_chunks")
 }
 
 model CatalogImageCandidate {
