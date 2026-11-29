@@ -10,10 +10,8 @@ an existing administrator's email address and password. A caller may omit the
 catalog name; the server immediately generates one from the uploaded filename.
 No Gemini request blocks the upload response. When catalog analysis is enabled, the
 server queues supplier and tag analysis for the new catalog after the upload, and the
-detected supplier and tags are assigned automatically when the analysis completes. A
-later, explicitly started full analysis may
-replace that generated placeholder and assign a complete root-to-leaf category
-path. The catalog is created without a supplier and can be edited in the existing UI.
+detected supplier and tags are assigned automatically when the analysis completes.
+The catalog is created without a supplier and can be edited in the existing UI.
 
 This is an authenticated public-facing endpoint, not anonymous access. It only
 adds catalog upload; supplier assignment, catalog editing, download, analysis,
@@ -72,15 +70,10 @@ without splitting a surrogate pair. If the result is empty, use `Catalog`.
 The original sanitized filename is still stored separately. Generated names
 need not be unique. For example, `spring prices.PDF` becomes `spring prices`.
 
-**Analysis metadata:** a later full Gemini analysis classifies the catalog into
-every distinct category represented by its extracted products and identifies a
-clear catalog title in the same request. Gemini returns complete bilingual
-root-to-leaf paths. Existing nodes are reused under the same parent by their
-English name, while missing nodes are created and audited when the analysis
-completes. Only the leaf of each path is directly assigned to the catalog. The
-inferred title replaces a filename-derived placeholder but never an explicitly
-supplied catalog name. If either value is uncertain, the existing name or
-categories are retained.
+**Analysis metadata:** tag analysis returns distinct catalog tag names, without
+product candidates, confidence, or source excerpts. Existing tags are matched
+outside Gemini; newly detected tags are created and assigned to the catalog.
+Analysis does not replace the catalog name.
 
 **File validation:** enforce the `PUBLIC_CATALOG_MAX_UPLOAD_MB` limit (default
 100 MiB), PDF MIME type and `%PDF-` signature, private storage, and cleanup on

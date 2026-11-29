@@ -254,7 +254,7 @@ export interface CatalogSupplierReview {
 export interface CatalogTagReview {
   jobId: string;
   catalogTags: (Tag & {
-    confidence: number;
+    confidence: number | null;
     evidence: AnalysisEvidence[];
     existing: { id: string; nameEn: string; nameFr: string; nameKey: string } | null;
   })[];
