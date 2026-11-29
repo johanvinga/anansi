@@ -1,8 +1,9 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, FolderInput, Pencil, Plus, Trash2 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,9 +24,12 @@ import { ErrorAlert } from "../../components/error-alert";
 import { FormField } from "../../components/form-field";
 import { IconAction } from "../../components/icon-action";
 import { PageLayout } from "../../components/page-layout";
+import { PaginationControls } from "../../components/pagination-controls";
 import { SearchForm } from "../../components/search-form";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
+import { usePagedList, usePageClamp } from "../../lib/use-paged-list";
+import { loadCatalogList } from "../catalogs/catalog-list";
 
 export function CategoriesPage() {
   const { categoryId } = useParams<{ categoryId: string }>();
@@ -41,8 +45,8 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const isAdmin = user?.role === "admin";
-  const [query, setQuery] = useState("");
-  const [search, setSearch] = useState("");
+  const list = usePagedList();
+  const { search, page, pageSize } = list;
   const [createOpen, setCreateOpen] = useState(false);
   const [renaming, setRenaming] = useState<Category | null>(null);
   const [moving, setMoving] = useState<Category | null>(null);
@@ -63,6 +67,8 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
         || category.name.fr.toLocaleLowerCase().includes(needle)
       )
     : allCategories.filter((category) => category.parentId === (categoryId ?? null));
+  const pagedCategories = categories.slice((page - 1) * pageSize, page * pageSize);
+  usePageClamp(list, loaded ? categories.length : undefined);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["categories"] });
 
   async function handleCategoryCreated() {
@@ -103,9 +109,9 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
             <SearchForm
               label={t("categories.searchLabel")}
               placeholder={t("categories.searchPlaceholder")}
-              value={query}
-              onChange={setQuery}
-              onSearch={() => setSearch(query.trim())}
+              value={list.searchInput}
+              onChange={list.setSearchInput}
+              onSearch={list.submitSearch}
             />
             {isAdmin ? (
               <div className="ml-auto flex items-center gap-1">
@@ -152,7 +158,7 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
                 message={t(currentCategory && !search ? "categories.noChildCategories" : "categories.noCategories")}
               />
             ) : null}
-            {categories.map((category) => (
+            {pagedCategories.map((category) => (
               <TableRow key={category.id}>
                 <TableCell className="pl-4 font-medium">
                   <Link className="inline-flex items-center gap-1 hover:underline" to={`/categories/${category.id}`}>
@@ -197,6 +203,11 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
             ))}
           </TableBody>
         </Table>
+        {loaded ? (
+          <PaginationControls total={categories.length} pageSize={pageSize} page={page} onPageChange={list.setPage} />
+        ) : null}
+
+        {currentCategory ? <CategoryCatalogsSection categoryId={currentCategory.id} /> : null}
       </PageLayout>
 
       {createOpen ? (
@@ -233,6 +244,71 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
         />
       ) : null}
     </>
+  );
+}
+
+interface CategoryCatalogsSectionProps {
+  categoryId: string;
+}
+
+/** Catalogs carrying the viewed category, directly or through their supplier's effective categories. */
+function CategoryCatalogsSection({ categoryId }: CategoryCatalogsSectionProps) {
+  const { t } = useTranslation();
+  const list = usePagedList(false);
+  const { page, pageSize } = list;
+  const catalogsQuery = useQuery({
+    queryKey: ["catalogs", "category", categoryId, { page, pageSize }],
+    queryFn: () => loadCatalogList({ page, pageSize, search: "", status: "", categoryIds: [categoryId] }),
+    placeholderData: keepPreviousData,
+  });
+  const result = catalogsQuery.data;
+  usePageClamp(list, result?.total);
+
+  return (
+    <section aria-label={t("categories.catalogsTitle")} className="border-t">
+      <h2 className="px-4 py-3 text-sm font-medium">{t("categories.catalogsTitle")}</h2>
+      {catalogsQuery.error ? (
+        <div className="px-4 pb-4">
+          <ErrorAlert message={errorMessage(catalogsQuery.error)} />
+        </div>
+      ) : null}
+      <Table aria-label={t("categories.catalogsTitle")}>
+        <TableHeader className="bg-muted/50">
+          <TableRow>
+            <TableHead className="pl-4">{t("catalogs.catalogName")}</TableHead>
+            <TableHead className="hidden md:table-cell">{t("catalogs.supplier")}</TableHead>
+            <TableHead className="hidden md:table-cell">{t("catalogs.catalogCategories")}</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {result && result.items.length === 0 ? (
+            <TableEmptyRow colSpan={3} message={t("categories.noCatalogsInCategory")} />
+          ) : null}
+          {result?.items.map((catalog) => (
+            <TableRow key={catalog.id}>
+              <TableCell className="pl-4 font-medium">
+                <Link className="hover:underline" to={`/catalogs/${catalog.id}/workspace`}>
+                  {catalog.name}
+                </Link>
+              </TableCell>
+              <TableCell className="hidden md:table-cell">{catalog.supplierName ?? t("catalogs.unassigned")}</TableCell>
+              <TableCell className="hidden md:table-cell">
+                {catalog.tags.length === 0 ? "—" : (
+                  <div className="flex flex-wrap gap-1">
+                    {catalog.tags.map((tag) => (
+                      <Badge key={tag.id} variant="secondary">{localize(tag.name)}</Badge>
+                    ))}
+                  </div>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+      {result ? (
+        <PaginationControls total={result.total} pageSize={pageSize} page={page} onPageChange={list.setPage} />
+      ) : null}
+    </section>
   );
 }
 
