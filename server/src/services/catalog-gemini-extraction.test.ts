@@ -31,6 +31,7 @@ vi.mock("tesseract.js", () => ({
 import {
   createGeminiCatalogAnalyzer,
   parseGeminiCatalogResponse,
+  parseGeminiTagsOnlyResponse,
   selectedPromptAPages,
 } from "./catalog-gemini-extraction.js";
 import { GeminiRateLimitError } from "./gemini-request-limiter.js";
@@ -287,7 +288,7 @@ describe("Gemini whole-catalog analysis", () => {
   it("waits for the uploaded PDF to become active", async () => {
     mocks.upload.mockResolvedValue({ name: "files/test", state: "PROCESSING" });
     mocks.get.mockResolvedValue({ name: "files/test", uri: "https://example.test/file", state: "ACTIVE" });
-    mocks.generate.mockResolvedValue({ text: '{"products":[]}', candidates: [{ finishReason: "STOP" }] });
+    mocks.generate.mockResolvedValue({ text: '{"tags":[]}', candidates: [{ finishReason: "STOP" }] });
     await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
       Buffer.from("pdf"), 1, "tags",
     );
@@ -299,24 +300,35 @@ describe("Gemini whole-catalog analysis", () => {
     expect(mocks.generate.mock.calls[0]?.[0].config.thinkingConfig).toBeUndefined();
   });
 
-  it("requests and parses compact tag evidence from Gemini", async () => {
-    const evidence = [{ pageNumber: 1, excerpt: "Chair" }];
+  it("requests only catalog tag names and does not invent confidence or evidence", async () => {
     mocks.generate.mockResolvedValue({
-      text: JSON.stringify({
-        catalog: { name: null },
-        products: [{ name: "Chair", evidence, tags: [{ tag: "Chair", confidence: 1, evidenceIndexes: [0] }] }],
-      }),
+      text: JSON.stringify({ tags: ["Chair", "Desk"] }),
       candidates: [{ finishReason: "STOP" }],
     });
     const result = await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
       Buffer.from("pdf"), 1, "tags",
     );
-    expect(result.products).toMatchObject([{ evidence, tags: [{ en: "Chair", evidence }] }]);
+    expect(result).toEqual({
+      supplier: null,
+      products: [],
+      catalogTags: [
+        { en: "Chair", fr: "Chair", confidence: null, evidence: [] },
+        { en: "Desk", fr: "Desk", confidence: null, evidence: [] },
+      ],
+    });
     const schema = mocks.generate.mock.calls[0]?.[0].config.responseJsonSchema;
-    expect(schema.properties.products.items.properties.tags.items.required).toEqual(["tag", "confidence", "evidenceIndexes"]);
-    expect(schema.properties.products.items.required).toEqual(["name", "evidence", "tags"]);
+    expect(schema.required).toEqual(["tags"]);
+    expect(Object.keys(schema.properties)).toEqual(["tags"]);
   });
 
+  it("rejects malformed, oversized or incomplete tags-only responses", () => {
+    for (const response of ['{}', '{"tags":[""]}', '{"tags":[42]}', JSON.stringify({ tags: ["a".repeat(101)] })]) {
+      expect(() => parseGeminiTagsOnlyResponse(response, "STOP")).toThrow(/invalid catalog response/);
+    }
+    expect(() => parseGeminiTagsOnlyResponse('{"tags":[]}', "MAX_TOKENS")).toThrow(/incomplete/);
+    expect(() => parseGeminiTagsOnlyResponse("{", "STOP")).toThrow(/invalid JSON/);
+    expect(parseGeminiTagsOnlyResponse('{"tags":[]}', "STOP")).toMatchObject({ catalogTags: [], products: [] });
+  });
   it("uses minimal thinking for the default tag model and logs token counts even for an incomplete response", async () => {
     const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
     mocks.generate.mockResolvedValue({

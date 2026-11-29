@@ -202,7 +202,8 @@ export function CatalogExtractionDialog({ catalog, isAdmin, onClose }: CatalogEx
                         <div key={`${tag.name.en}-${tag.name.fr}`} className="rounded border p-3 text-sm">
                           <p className="font-medium">{tag.name.en} / {tag.name.fr}</p>
                           <p className="text-muted-foreground">
-                            {tag.existing ? "Existing tag: reuse" : "New tag: create"} · confidence {Math.round(tag.confidence * 100)}%
+                            {tag.existing ? "Existing tag: reuse" : "New tag: create"}
+                            {tag.confidence != null ? ` · confidence ${Math.round(tag.confidence * 100)}%` : null}
                           </p>
                           {(tag.evidence ?? []).map((item) => (
                             <p key={`${item.pageNumber}-${item.excerpt}`} className="text-xs text-muted-foreground">

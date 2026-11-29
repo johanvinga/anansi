@@ -14,7 +14,7 @@ interface Evidence {
 interface TaggedName {
   en: string;
   fr: string;
-  confidence: number;
+  confidence: number | null;
   evidence: Evidence[];
 }
 
@@ -78,8 +78,8 @@ export async function reviewCatalogTagAnalysis(
     (tag.fr.trim() ? matchCatalogTagName(tag.fr, existingTags) : null);
   const toReviewTag = (tag: TaggedName) => ({
     name: { en: tag.en, fr: tag.fr },
-    confidence: tag.confidence,
-    evidence: tag.evidence,
+    confidence: tag.confidence ?? null,
+    evidence: tag.evidence ?? [],
     existing: matchTag(tag),
   });
   await recordAudit(db, request, {
