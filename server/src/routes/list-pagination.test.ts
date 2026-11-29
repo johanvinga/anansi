@@ -72,7 +72,7 @@ describe("FR-LST-02/03 optional list pagination", () => {
         .post(`/api/v1/suppliers/${supplierId}/catalogs`)
         .set(unsafeHeaders(adminCookie))
         .field("name", name)
-        .attach("file", PDF, { filename: `${name}.pdf`, contentType: "application/pdf" });
+        .attach("file", Buffer.concat([PDF, Buffer.from(name)]), { filename: `${name}.pdf`, contentType: "application/pdf" });
       expect(catalog.status).toBe(201);
     }
   });

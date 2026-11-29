@@ -8,6 +8,7 @@ vi.mock("@google/genai", () => ({
     files = { upload: mocks.upload, get: mocks.get, delete: mocks.remove };
   },
   createPartFromUri: (uri: string, mimeType: string) => ({ fileData: { fileUri: uri, mimeType } }),
+  ThinkingLevel: { MINIMAL: "MINIMAL" },
 }));
 vi.mock("@napi-rs/canvas", () => ({
   createCanvas: (width: number, height: number) => ({
@@ -124,6 +125,47 @@ describe("Gemini whole-catalog analysis", () => {
       catalogTags: [{ en: "Massage Chair", fr: "Massage Chair", confidence: 0.97 }],
       products: [{ tags: [{ en: "Massage Chair", fr: "Massage Chair", confidence: 0.97 }] }],
     });
+  });
+
+  it("expands shared product evidence for each compact tag", () => {
+    const evidence = [
+      { pageNumber: 1, excerpt: "Massage chair" },
+      { pageNumber: 2, excerpt: "Reclining chair" },
+    ];
+    const result = parseGeminiCatalogResponse(JSON.stringify({
+      products: [{
+        name: "Chair",
+        evidence,
+        tags: [
+          { tag: "Massage Chair", confidence: 0.9, evidenceIndexes: [0] },
+          { tag: "Recliner", confidence: 0.8, evidenceIndexes: [1, 0] },
+        ],
+      }],
+    }), "STOP", 2, "tags");
+    expect(result.products).toMatchObject([{
+      evidence,
+      tags: [
+        { en: "Massage Chair", evidence: [evidence[0]] },
+        { en: "Recliner", evidence: [evidence[1], evidence[0]] },
+      ],
+    }]);
+  });
+
+  it.each([[2], [-1], [], [0.5]])("rejects invalid tag evidence indexes %j", (evidenceIndexes) => {
+    expect(() => parseGeminiCatalogResponse(JSON.stringify({
+      products: [{
+        name: "Chair",
+        evidence: [{ pageNumber: 1, excerpt: "Chair" }],
+        tags: [{ tag: "Chair", confidence: 1, evidenceIndexes }],
+      }],
+    }), "STOP", 2, "tags")).toThrow(/invalid catalog response/);
+  });
+
+  it("rejects out-of-range pages in standalone catalog tags", () => {
+    expect(() => parseGeminiCatalogResponse(JSON.stringify({
+      products: [],
+      catalogTags: [{ tag: "Chair", confidence: 1, evidence: [{ pageNumber: 3, excerpt: "Chair" }] }],
+    }), "STOP", 2, "tags")).toThrow(/out-of-range source page/);
   });
 
   it("accepts partial Prompt A supplier evidence", () => {
@@ -254,10 +296,66 @@ describe("Gemini whole-catalog analysis", () => {
     expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("Existing tag");
     expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("Tag existant");
     expect(JSON.stringify(mocks.generate.mock.calls)).toContain("Do not return tag IDs");
+    expect(mocks.generate.mock.calls[0]?.[0].config.thinkingConfig).toBeUndefined();
+  });
+
+  it("requests and parses compact tag evidence from Gemini", async () => {
+    const evidence = [{ pageNumber: 1, excerpt: "Chair" }];
+    mocks.generate.mockResolvedValue({
+      text: JSON.stringify({
+        catalog: { name: null },
+        products: [{ name: "Chair", evidence, tags: [{ tag: "Chair", confidence: 1, evidenceIndexes: [0] }] }],
+      }),
+      candidates: [{ finishReason: "STOP" }],
+    });
+    const result = await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
+      Buffer.from("pdf"), 1, "tags",
+    );
+    expect(result.products).toMatchObject([{ evidence, tags: [{ en: "Chair", evidence }] }]);
+    const schema = mocks.generate.mock.calls[0]?.[0].config.responseJsonSchema;
+    expect(schema.properties.products.items.properties.tags.items.required).toEqual(["tag", "confidence", "evidenceIndexes"]);
+    expect(schema.properties.products.items.required).toEqual(["name", "evidence", "tags"]);
+  });
+
+  it("uses minimal thinking for the default tag model and logs token counts even for an incomplete response", async () => {
+    const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
+    mocks.generate.mockResolvedValue({
+      text: '{"products":[]}',
+      candidates: [{ finishReason: "MAX_TOKENS" }],
+      usageMetadata: {
+        promptTokenCount: 123,
+        candidatesTokenCount: 45,
+        thoughtsTokenCount: 6,
+        cachedContentTokenCount: 10,
+        totalTokenCount: 174,
+        privateData: "do not log",
+      },
+    });
+    await expect(createGeminiCatalogAnalyzer("test-key", "gemini-3.1-flash-lite", testFetch, log)(
+      Buffer.from("pdf"), 1, "tags", "job-id",
+    )).rejects.toThrow(/incomplete/);
+    expect(mocks.generate.mock.calls[0]?.[0].config.thinkingConfig).toEqual({ thinkingLevel: "MINIMAL" });
+    expect(log.info).toHaveBeenCalledWith({
+      extractionJobId: "job-id", prompt: "tags", model: "gemini-3.1-flash-lite",
+      promptTokens: 123, outputTokens: 45, thinkingTokens: 6, cachedTokens: 10, totalTokens: 174,
+    }, "Gemini catalog analysis token usage");
+    expect(JSON.stringify(log.info.mock.calls)).not.toContain("do not log");
+  });
+
+  it("warns when supplier token usage is unavailable", async () => {
+    const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
+    mocks.generate.mockResolvedValue({ text: '{"supplier":null}', candidates: [{ finishReason: "STOP" }] });
+    await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, log)(
+      Buffer.from("pdf"), 2, "supplier", "job-id",
+    );
+    expect(log.warn).toHaveBeenCalledWith(
+      { extractionJobId: "job-id", prompt: "supplier", model: "test-model" },
+      "Gemini token usage unavailable",
+    );
   });
 
   it("logs supplier preparation failures without the underlying message", async () => {
-    const log = { error: vi.fn() };
+    const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
     mocks.ocr.mockRejectedValue(new Error("private OCR text", { cause: { code: "ETIMEDOUT" } }));
     await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, log)(
       Buffer.from("pdf"), 2, "supplier", "job-id",
@@ -270,7 +368,7 @@ describe("Gemini whole-catalog analysis", () => {
   });
 
   it("logs safe transport diagnostics for failed uploads without exposing provider data", async () => {
-    const log = { error: vi.fn() };
+    const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
     mocks.upload.mockRejectedValue({
       name: "private-name",
       message: "private key and catalog",
@@ -288,7 +386,7 @@ describe("Gemini whole-catalog analysis", () => {
   });
 
   it("logs the generation failure stage after provider retries", async () => {
-    const log = { error: vi.fn() };
+    const log = { error: vi.fn(), info: vi.fn(), warn: vi.fn() };
     mocks.generate.mockRejectedValue({ status: 503, message: "private provider message" });
     await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, log)(
       Buffer.from("pdf"), 1, "tags", "job-id",

@@ -343,6 +343,7 @@ model Catalog {
   uploadedById     String?  @map("uploaded_by_id") @db.Uuid
   uploadIdempotencyKey String? @map("upload_idempotency_key") @db.VarChar(128)
   uploadRequestHash String? @map("upload_request_hash") @db.Char(64)
+  contentHash      String?  @map("content_hash") @db.Char(64)
   analysisStatus   CatalogAnalysisStatus @default(not_processed) @map("analysis_status")
   createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
@@ -356,6 +357,7 @@ model Catalog {
   @@unique([uploadedById, uploadIdempotencyKey])
   @@index([supplierId])
   @@index([analysisStatus])
+  @@index([sizeBytes, contentHash])
   @@map("catalogs")
 }
 
