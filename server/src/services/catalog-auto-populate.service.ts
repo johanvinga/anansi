@@ -387,7 +387,15 @@ async function planPopulate(
   const startable: AnalysisPrompt[] = [];
   for (const prompt of missing) {
     const running = await db.catalogExtractionJob.findFirst({
-      where: { catalogId, prompt, status: "processing" },
+      where: {
+        catalogId,
+        prompt,
+        OR: [
+          { status: "processing" },
+          // A job waiting in a Gemini batch must not be restarted interactively.
+          { status: "queued", batchChunkId: { not: null } },
+        ],
+      },
       select: { id: true },
     });
     if (!running) startable.push(prompt);

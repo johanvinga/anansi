@@ -6,14 +6,22 @@ import type { Database } from "../db.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
 import { createGeminiCatalogAnalyzer, processGeminiCatalogExtraction } from "./catalog-gemini-extraction.js";
 import { createGeminiRequestLimiter, createLimitedGeminiFetch } from "./gemini-request-limiter.js";
+import { createGeminiBatchClient } from "./gemini-batch-client.js";
+import {
+  pollBatchChunk,
+  processBatchChunk,
+  recoverPendingBatchWork,
+  type CatalogBatchDeps,
+} from "./catalog-batch.service.js";
 import {
   CATALOG_EXTRACTION_QUEUE,
   createCatalogExtractionQueue,
   createRedisConnection,
   type CatalogExtractionQueue,
+  type ExtractionPayload,
 } from "./catalog-extraction.queue.js";
 
-interface ExtractionPayload {
+interface AnalyzePayload {
   extractionJobId: string;
   prompt: "supplier" | "tags";
 }
@@ -25,7 +33,7 @@ export interface CatalogExtractionRuntime {
 
 async function setJobFailure(
   db: Database,
-  job: Job<ExtractionPayload>,
+  job: Job<AnalyzePayload>,
   error: Error,
 ): Promise<void> {
   const shouldRetry = job.attemptsMade + 1 < (job.opts.attempts ?? 1);
@@ -65,13 +73,34 @@ export function createCatalogExtractionRuntime(
     log.error({ errorType: error.name }, "Gemini request limiter Redis error");
   });
   const limiter = createGeminiRequestLimiter(limiterRedis, config.geminiApiKey);
-  const analyzeCatalog = createGeminiCatalogAnalyzer(config.geminiApiKey, config.geminiModel, createLimitedGeminiFetch(limiter), log);
+  const limitedFetch = createLimitedGeminiFetch(limiter);
+  const analyzeCatalog = createGeminiCatalogAnalyzer(config.geminiApiKey, config.geminiModel, limitedFetch, log);
+  const batchDeps: CatalogBatchDeps | undefined = config.geminiBatchEnabled
+    ? {
+      db,
+      storage,
+      log,
+      maxPages: config.catalogExtractionMaxPages,
+      maxBytes: Math.floor(config.catalogExtractionMaxMb * 1024 * 1024),
+      model: config.geminiModel,
+      batchClient: createGeminiBatchClient(config.geminiApiKey, config.geminiModel, limitedFetch),
+      queue,
+    }
+    : undefined;
   const worker = new Worker<ExtractionPayload>(
     CATALOG_EXTRACTION_QUEUE,
     async (job) => {
+      if (job.name === "batch-chunk" || job.name === "batch-poll") {
+        if (!batchDeps || !("chunkId" in job.data)) return;
+        if (job.name === "batch-chunk") await processBatchChunk(batchDeps, job.data.chunkId);
+        else await pollBatchChunk(batchDeps, job.data.chunkId);
+        return;
+      }
+      if (!("extractionJobId" in job.data)) return;
+      const analyzeJob = job as Job<AnalyzePayload>;
       try {
         await processGeminiCatalogExtraction(
-          job.data.extractionJobId,
+          analyzeJob.data.extractionJobId,
           {
             db,
             storage,
@@ -80,11 +109,11 @@ export function createCatalogExtractionRuntime(
             log,
           },
           analyzeCatalog,
-          job.data.prompt,
+          analyzeJob.data.prompt,
         );
       } catch (error) {
         const failure = error instanceof Error ? error : new Error("Catalog extraction failed.");
-        await setJobFailure(db, job, failure);
+        await setJobFailure(db, analyzeJob, failure);
         throw failure;
       }
     },
@@ -96,6 +125,7 @@ export function createCatalogExtractionRuntime(
   worker.on("error", (error) => {
     log.error({ err: { name: error.name, message: error.message } }, "Catalog extraction worker error");
   });
+  if (batchDeps) void recoverPendingBatchWork(db, queue, log);
 
   return {
     queue,

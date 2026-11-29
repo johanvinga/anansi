@@ -5,6 +5,7 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REDIS_URL: z.url().default("redis://127.0.0.1:6379"),
   CATALOG_EXTRACTION_ENABLED: z.enum(["true", "false"]).default("false"),
+  GEMINI_BATCH_ENABLED: z.enum(["true", "false"]).default("false"),
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_MODEL: z.string().trim().min(1).default("gemini-3.1-flash-lite"),
   CATALOG_OCR_LANGUAGES: z.string().min(1).default("eng+fra"),
@@ -52,6 +53,7 @@ export interface AppConfig {
   databaseUrl: string;
   redisUrl: string;
   catalogExtractionEnabled: boolean;
+  geminiBatchEnabled: boolean;
   geminiApiKey: string;
   geminiModel: string;
   catalogOcrLanguages: string;
@@ -88,6 +90,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (e.CATALOG_EXTRACTION_ENABLED === "true" && !e.GEMINI_API_KEY.trim()) {
     throw new Error("Invalid configuration: CATALOG_EXTRACTION_ENABLED=true requires GEMINI_API_KEY");
   }
+  if (e.GEMINI_BATCH_ENABLED === "true" && e.CATALOG_EXTRACTION_ENABLED !== "true") {
+    throw new Error("Invalid configuration: GEMINI_BATCH_ENABLED=true requires CATALOG_EXTRACTION_ENABLED=true");
+  }
   if (e.STORAGE_BACKEND === "r2") {
     const missing = [
       ["R2_ENDPOINT", e.R2_ENDPOINT],
@@ -107,6 +112,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: e.DATABASE_URL,
     redisUrl: e.REDIS_URL,
     catalogExtractionEnabled: e.CATALOG_EXTRACTION_ENABLED === "true",
+    geminiBatchEnabled: e.GEMINI_BATCH_ENABLED === "true",
     geminiApiKey: e.GEMINI_API_KEY,
     geminiModel: e.GEMINI_MODEL,
     catalogOcrLanguages: e.CATALOG_OCR_LANGUAGES,

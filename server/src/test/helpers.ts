@@ -19,6 +19,8 @@ export const READER = { email: "reader@test.local", password: "ReaderPassword123
 const SYSTEM_ACTOR = { userId: null, email: "system:test" };
 const testExtractionQueue: CatalogExtractionQueue = {
   async enqueue(_extractionJobId, _prompt) {},
+  async enqueueBatchChunk(_chunkId) {},
+  async enqueueBatchPoll(_chunkId, _delayMs) {},
   async close() {},
 };
 
