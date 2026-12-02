@@ -27,13 +27,29 @@ function toDto(tag: { id: string; nameEn: string; nameFr: string; isArchived: bo
   };
 }
 
+export interface ListTagsOptions {
+  includeArchived?: boolean;
+  q?: string | undefined;
+  page?: PageRequest | null;
+}
+
 export async function listTags(
   db: Database,
   request: AuditRequestContext,
-  includeArchived = false,
-  pageRequest: PageRequest | null = null,
+  options: ListTagsOptions = {},
 ) {
-  const where = includeArchived ? undefined : { isArchived: false };
+  const { includeArchived = false, q, page: pageRequest = null } = options;
+  const where: Prisma.TagWhereInput = {
+    ...(includeArchived ? {} : { isArchived: false }),
+    ...(q
+      ? {
+          OR: [
+            { nameEn: { contains: q, mode: "insensitive" } },
+            { nameFr: { contains: q, mode: "insensitive" } },
+          ],
+        }
+      : {}),
+  };
   const [total, tags] = await db.$transaction([
     db.tag.count({ where }),
     db.tag.findMany({ where, orderBy: [{ nameEn: "asc" }, { id: "asc" }], ...optionalSkipTake(pageRequest) }),

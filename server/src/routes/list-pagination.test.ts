@@ -132,11 +132,41 @@ describe("FR-LST-02/03 optional list pagination", () => {
   });
 
   describe("search", () => {
-    it.each(["/api/v1/attribute-sets", "/api/v1/attributes"])("filters %s by name before paginating", async (listPath) => {
+    it.each(["/api/v1/tags", "/api/v1/attribute-sets", "/api/v1/attributes"])("filters %s by name before paginating", async (listPath) => {
       const res = await request(app.server).get(`${listPath}?q=ARL&page=1&pageSize=5`).set("Cookie", readerCookie);
       expect(res.status).toBe(200);
       expect(res.body).toMatchObject({ total: 1, page: 1, pageSize: 5 });
       expect(res.body.items).toEqual([expect.objectContaining({ name: translated("Charlie") })]);
+    });
+
+    it("filters tags by French name, excludes archived tags, and paginates filtered results", async () => {
+      const createTag = (name: { en: string; fr: string }) =>
+        request(app.server).post("/api/v1/tags").set(unsafeHeaders(adminCookie)).send({ name });
+
+      expect((await createTag({ en: "Red", fr: "Rouge clair" })).status).toBe(201);
+      expect((await createTag({ en: "Crimson", fr: "Rouge fonce" })).status).toBe(201);
+      const archived = await createTag({ en: "Scarlet", fr: "Rouge archive" });
+      expect(archived.status).toBe(201);
+      const archiveRes = await request(app.server)
+        .put(`/api/v1/tags/${archived.body.tag.id}`)
+        .set(unsafeHeaders(adminCookie))
+        .send({ isArchived: true });
+      expect(archiveRes.status).toBe(200);
+
+      const page1 = await request(app.server)
+        .get("/api/v1/tags?q=rouge&page=1&pageSize=1")
+        .set("Cookie", readerCookie);
+      const page2 = await request(app.server)
+        .get("/api/v1/tags?q=rouge&page=2&pageSize=1")
+        .set("Cookie", readerCookie);
+
+      expect(page1.status).toBe(200);
+      expect(page1.body).toMatchObject({ total: 2, page: 1, pageSize: 1 });
+      expect(page1.body.items).toEqual([expect.objectContaining({ name: { en: "Crimson", fr: "Rouge fonce" } })]);
+
+      expect(page2.status).toBe(200);
+      expect(page2.body).toMatchObject({ total: 2, page: 2, pageSize: 1 });
+      expect(page2.body.items).toEqual([expect.objectContaining({ name: { en: "Red", fr: "Rouge clair" } })]);
     });
   });
 });

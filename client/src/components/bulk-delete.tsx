@@ -63,8 +63,11 @@ export function BulkDeleteControls({ selection, visibleItems, total, pageSize, w
             <Trash2 />{t("bulkDelete.deleteSelected")}
           </Button>
           {actions}
+          <Button type="button" variant="outline" disabled={selection.busy} onClick={selection.clear}>
+            {t("bulkDelete.unselectAll")}
+          </Button>
         </> : null}
-        {total !== undefined && pageSize !== undefined && total > pageSize ? (
+        {total !== undefined && pageSize !== undefined && total > pageSize && selection.selected.length < total ? (
           <Button type="button" variant="outline" disabled={selection.busy} onClick={() => void selection.selectAll(total)}>
             {selection.loading ? t("bulkDelete.loading") : t("bulkDelete.selectAll", { count: total })}
           </Button>

@@ -11,6 +11,10 @@ interface Guards {
   requireAdmin: (request: FastifyRequest, reply: FastifyReply) => Promise<void>;
 }
 
+const listQuerySchema = optionalPaginationSchema.extend({
+  q: z.string().trim().max(200).optional(),
+});
+
 const createSchema = z.object({
   name: z.object({
     en: z.string().trim().min(1).max(100),
@@ -34,8 +38,12 @@ export function registerTagRoutes(app: FastifyInstance, db: Database, guards: Gu
   });
 
   app.get("/tags", { preHandler: guards.requireUser }, async (request) => {
-    const query = parseInput(optionalPaginationSchema, request.query);
-    return listTags(db, context(request), false, resolvePage(query));
+    const query = parseInput(listQuerySchema, request.query);
+    return listTags(db, context(request), {
+      includeArchived: false,
+      q: query.q || undefined,
+      page: resolvePage(query),
+    });
   });
 
   app.post("/tags", { preHandler: guards.requireAdmin }, async (request, reply) => {

@@ -124,9 +124,13 @@ export function useBulkDelete({ scope, endpoint, loadPage, onDeleted }: BulkDele
     }
   }
 
+  function clear() {
+    setItems([], false);
+  }
+
   return {
     selected, selectedIds, busy, loading, deleting, error, success,
-    toggle, togglePage, selectAll,
+    toggle, togglePage, selectAll, clear,
     remove: (id: string) => setSelection((current) => current.scope === scope
       ? { ...current, items: current.items.filter((item) => item.id !== id), allPages: false }
       : current),

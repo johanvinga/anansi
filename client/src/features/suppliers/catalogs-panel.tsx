@@ -24,7 +24,6 @@ import type { Catalog, Page } from "../../api/types";
 import { CatalogExtractionDialog } from "../catalogs/catalog-extraction-dialog";
 import { CatalogEditDialog } from "../catalogs/catalog-edit-dialog";
 import { TagSelector } from "../../components/tag-selector";
-import { localize } from "../../api/translations";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { BulkDeleteControls, BulkSelectItem, BulkSelectPage } from "../../components/bulk-delete";
 import { useBulkDelete } from "../../hooks/use-bulk-delete";
@@ -36,6 +35,7 @@ import { ScrollArea } from "../../components/ui/scroll-area";
 import { PinItemButton } from "../../components/pin-item-button";
 import { PaginationControls } from "../../components/pagination-controls";
 import { TableEmptyRow } from "../../components/table-empty-row";
+import { TagBadgeList } from "../../components/tag-badge-list";
 import { usePagedList, usePageClamp } from "../../lib/use-paged-list";
 
 interface CatalogsPanelProps {
@@ -134,7 +134,7 @@ export function CatalogsPanel({ supplierId, isAdmin }: CatalogsPanelProps) {
                 <TableCell>{catalog.originalFileName}</TableCell>
                 <TableCell>{formatSize(catalog.sizeBytes)}</TableCell>
                 <TableCell>{new Date(catalog.updatedAt).toLocaleDateString()}</TableCell>
-                <TableCell>{catalog.tags.map((tag) => <Badge key={tag.id} variant="secondary">{localize(tag.name)}</Badge>)}</TableCell>
+                <TableCell><TagBadgeList tags={catalog.tags} /></TableCell>
                 {analysisEnabled ? <TableCell>
                   <Badge variant={catalog.analysisStatus === "failed" ? "destructive" : "secondary"}>
                     {t(`catalogs.analysisStatus.${catalog.analysisStatus}`)}
