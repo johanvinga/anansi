@@ -15,12 +15,12 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest, errorMessage } from "../../api/client";
 import { loadSettings } from "../../api/settings";
-import { localize } from "../../api/translations";
 import type { CatalogAnalysisStatus, CatalogWithSupplier } from "../../api/types";
 import { useAuth } from "../../auth/auth-state";
 import { ErrorAlert, SuccessAlert } from "../../components/error-alert";
 import { BulkDeleteControls, BulkSelectItem, BulkSelectPage } from "../../components/bulk-delete";
 import { useBulkDelete } from "../../hooks/use-bulk-delete";
+import { TagBadgeList } from "../../components/tag-badge-list";
 import { TagFilter } from "../../components/tag-filter";
 import { PageLayout } from "../../components/page-layout";
 import { PaginationControls } from "../../components/pagination-controls";
@@ -352,13 +352,7 @@ export function CatalogsPage() {
                 </TableCell>
                 <TableCell className="hidden md:table-cell">{catalog.supplierName ?? t("catalogs.unassigned")}</TableCell>
                 <TableCell className="hidden md:table-cell">
-                  {catalog.tags.length === 0 ? "—" : (
-                    <div className="flex flex-wrap gap-1">
-                      {catalog.tags.map((tag) => (
-                        <Badge key={tag.id} variant="secondary">{localize(tag.name)}</Badge>
-                      ))}
-                    </div>
-                  )}
+                  <TagBadgeList tags={catalog.tags} />
                 </TableCell>
                 {showAnalysisStatus ? <TableCell className="hidden md:table-cell">
                   <Badge variant={catalog.analysisStatus === "failed" ? "destructive" : "secondary"}>

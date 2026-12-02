@@ -3,7 +3,6 @@ import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, FolderInput, Pencil, Plus, Trash2 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -28,6 +27,7 @@ import { PaginationControls } from "../../components/pagination-controls";
 import { SearchForm } from "../../components/search-form";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
+import { TagBadgeList } from "../../components/tag-badge-list";
 import { usePagedList, usePageClamp } from "../../lib/use-paged-list";
 import { loadCatalogList } from "../catalogs/catalog-list";
 
@@ -293,13 +293,7 @@ function CategoryCatalogsSection({ categoryId }: CategoryCatalogsSectionProps) {
               </TableCell>
               <TableCell className="hidden md:table-cell">{catalog.supplierName ?? t("catalogs.unassigned")}</TableCell>
               <TableCell className="hidden md:table-cell">
-                {catalog.tags.length === 0 ? "—" : (
-                  <div className="flex flex-wrap gap-1">
-                    {catalog.tags.map((tag) => (
-                      <Badge key={tag.id} variant="secondary">{localize(tag.name)}</Badge>
-                    ))}
-                  </div>
-                )}
+                <TagBadgeList tags={catalog.tags} />
               </TableCell>
             </TableRow>
           ))}

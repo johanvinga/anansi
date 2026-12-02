@@ -21,6 +21,7 @@
     "selectItem": "Select {{name}}",
     "selected": "{{count}} selected",
     "selectAll": "Select all {{count}} matching items across all pages",
+    "unselectAll": "Unselect all",
     "loading": "Selecting items…",
     "deleteSelected": "Delete selected",
     "deleting": "Deleting…",

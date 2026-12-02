@@ -21,6 +21,7 @@
     "selectItem": "Sélectionner {{name}}",
     "selected": "{{count}} sélectionnés",
     "selectAll": "Sélectionner les {{count}} éléments correspondants de toutes les pages",
+    "unselectAll": "Tout désélectionner",
     "loading": "Sélection des éléments…",
     "deleteSelected": "Supprimer la sélection",
     "deleting": "Suppression…",
