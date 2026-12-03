@@ -1,7 +1,7 @@
 ﻿import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Package, Pencil, Plus, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -15,11 +15,13 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest, errorMessage } from "../../api/client";
 import { localize } from "../../api/translations";
-import { formatDate, formatMoney } from "../../api/format";
+import { formatDateShort, formatMoney } from "../../api/format";
 import type { Page, ProductDetail, ProductSummary, Supplier } from "../../api/types";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { BulkDeleteControls, BulkSelectItem, BulkSelectPage } from "../../components/bulk-delete";
 import { useBulkDelete } from "../../hooks/use-bulk-delete";
+import { DirectoryListLayout } from "../../components/directory-list-layout";
+import { EntityMonogram } from "../../components/entity-monogram";
 import { ErrorAlert, SuccessAlert } from "../../components/error-alert";
 import { TagFilter } from "../../components/tag-filter";
 import { IconAction } from "../../components/icon-action";
@@ -53,6 +55,7 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
   const supplierFilter = list.getFilter("supplier") || null;
   const categoryIds = list.getFilters("tag");
   const uncategorized = list.getFilter("uncategorized") === "true";
+  const pinnedOnly = !supplierId && list.getFilter("pinned") === "true";
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<ProductDetail | "new" | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(initialProductId ?? null);
@@ -66,12 +69,13 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
     const params = new URLSearchParams({ page: String(targetPage), pageSize: String(size) });
     if (search) params.set("q", search);
     if (effectiveSupplier) params.set("supplierId", effectiveSupplier);
+    if (pinnedOnly) params.set("pinned", "true");
     for (const id of categoryIds) params.append("tag", id);
     if (uncategorized) params.set("uncategorized", "true");
     return apiRequest<Page<ProductSummary>>("GET", `/products?${params.toString()}`);
   }
   const productsQuery = useQuery({
-    queryKey: ["products", { page, pageSize, search, supplierId: effectiveSupplier, categoryIds, uncategorized }],
+    queryKey: ["products", { page, pageSize, search, supplierId: effectiveSupplier, categoryIds, uncategorized, pinnedOnly }],
     queryFn: () => loadProducts(page, pageSize),
     placeholderData: keepPreviousData,
   });
@@ -92,7 +96,7 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
   const suppliers = suppliersQuery.data ?? [];
   const viewing = detailQuery.data;
   const bulk = useBulkDelete({
-    scope: JSON.stringify({ search, effectiveSupplier, categoryIds, uncategorized }),
+    scope: JSON.stringify({ search, effectiveSupplier, categoryIds, uncategorized, pinnedOnly }),
     endpoint: "products",
     loadPage: async (targetPage, size) => {
       const response = await loadProducts(targetPage, size);
@@ -137,129 +141,179 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
   const localizedDescription = viewing
     ? localize({ en: viewing.description.en ?? "", fr: viewing.description.fr ?? "" })
     : "";
-  const columnCount = (supplierId ? 7 : 8) + (isAdmin ? 1 : 0);
-  const pageTitle = supplierId ? undefined : t("products.title");
+  const columnCount = (supplierId ? 6 : 7) + (isAdmin ? 1 : 0);
 
-  return (
+  const filterControls = (
     <>
-      <PageLayout
-        title={pageTitle}
-        breadcrumbs={pageTitle ? [{ label: pageTitle }] : undefined}
-        toolbar={
-          <>
-            <div className="flex flex-row items-center gap-3">
-              {supplierId ? <h2 className="text-base font-semibold">{t("products.title")}</h2> : null}
-              <SearchForm
-                label={t("products.searchLabel")}
-                placeholder={t("products.searchPlaceholder")}
-                value={list.searchInput}
-                onChange={list.setSearchInput}
-                onSearch={list.submitSearch}
-              />
-            </div>
-            {isAdmin ? (
-              <Button size="lg" onClick={() => setEditing("new")}>
-                <Plus />
-                {t("products.createProduct")}
-              </Button>
-            ) : null}
-          </>
-        }
-        filters={
-          <>
-            <TagFilter selected={categoryIds} onChange={(ids) => list.setFilters("tag", ids)}
-              uncategorized={uncategorized} onUncategorizedChange={(value) => list.setFilter("uncategorized", value ? "true" : null)} />
-            {supplierId ? null : (
-              <div className="w-56">
-                <SelectField
-                  label="Supplier"
-                  hideLabel
-                  placeholder={t("products.allSuppliers")}
-                  options={[{ value: "", label: t("products.allSuppliers") }, ...suppliers.map((s) => ({ value: s.id, label: s.name }))]}
-                  value={supplierFilter ?? ""}
-                  onChange={(value) => list.setFilter("supplier", value || null)}
-                />
-              </div>
-            )}
-          </>
-        }
-      >
-        {error || status || productsQuery.error || suppliersQuery.error ? (
-          <div className="flex flex-col gap-2 px-4 pb-4">
-            <ErrorAlert message={error ?? (productsQuery.error ? errorMessage(productsQuery.error) : suppliersQuery.error ? errorMessage(suppliersQuery.error) : null)} />
-            {status ? <SuccessAlert message={status} /> : null}
-          </div>
-        ) : null}
+      <TagFilter
+        selected={categoryIds}
+        onChange={(ids) => list.setFilters("tag", ids)}
+        uncategorized={uncategorized}
+        onUncategorizedChange={(value) => list.setFilter("uncategorized", value ? "true" : null)}
+      />
+      {supplierId ? null : (
+        <div className="w-48">
+          <SelectField
+            label="Supplier"
+            hideLabel
+            placeholder={t("products.allSuppliers")}
+            options={[{ value: "", label: t("products.allSuppliers") }, ...suppliers.map((s) => ({ value: s.id, label: s.name }))]}
+            value={supplierFilter ?? ""}
+            onChange={(value) => list.setFilter("supplier", value || null)}
+          />
+        </div>
+      )}
+    </>
+  );
 
-        {isAdmin ? <BulkDeleteControls selection={bulk} visibleItems={visibleItems} total={result?.total} pageSize={pageSize} warning={t("bulkDelete.productsWarning")} /> : null}
-        <Table aria-label={supplierId ? "Products" : "All products"}>
-          <TableHeader className="bg-muted/50">
-            <TableRow>
-              {isAdmin ? <TableHead className="hidden w-10 pl-4 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
-              <TableHead className="pl-4">{t("suppliers.name")}</TableHead>
-              <TableHead>{t("products.skuLabel")}</TableHead>
-              {supplierId ? null : <TableHead className="hidden md:table-cell">{t("products.supplier")}</TableHead>}
-              <TableHead className="hidden text-right md:table-cell">{t("products.minQty")}</TableHead>
-              <TableHead className="hidden text-right md:table-cell">{t("products.cost")}</TableHead>
-              <TableHead className="hidden md:table-cell">{t("products.attributeSet")}</TableHead>
-              <TableHead className="hidden md:table-cell">{t("products.updated")}</TableHead>
-              <TableHead className="pr-4 text-right">{t("suppliers.actions")}</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {result && result.items.length === 0 ? <TableEmptyRow colSpan={columnCount} message="No products found." /> : null}
-            {result?.items.map((product) => (
+  const tableContent = (
+    <>
+      {error || status || productsQuery.error || suppliersQuery.error ? (
+        <div className="flex flex-col gap-2 px-5 py-3">
+          <ErrorAlert message={error ?? (productsQuery.error ? errorMessage(productsQuery.error) : suppliersQuery.error ? errorMessage(suppliersQuery.error) : null)} />
+          {status ? <SuccessAlert message={status} /> : null}
+        </div>
+      ) : null}
+
+      {isAdmin ? <BulkDeleteControls selection={bulk} visibleItems={visibleItems} total={result?.total} pageSize={pageSize} warning={t("bulkDelete.productsWarning")} /> : null}
+      <Table aria-label={supplierId ? "Products" : "All products"}>
+        <TableHeader className="bg-muted/30">
+          <TableRow>
+            {isAdmin ? <TableHead className="hidden w-10 pl-5 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
+            <TableHead className={isAdmin ? "py-3 text-xs font-medium text-muted-foreground" : "py-3 pl-5 text-xs font-medium text-muted-foreground"}>{t("suppliers.name")}</TableHead>
+            {supplierId ? null : <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("products.supplier")}</TableHead>}
+            <TableHead className="hidden py-3 text-right text-xs font-medium text-muted-foreground md:table-cell">{t("products.minQty")}</TableHead>
+            <TableHead className="hidden py-3 text-right text-xs font-medium text-muted-foreground md:table-cell">{t("products.cost")}</TableHead>
+            <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("products.attributeSet")}</TableHead>
+            <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground lg:table-cell">{t("products.updated")}</TableHead>
+            <TableHead className="py-3 pr-5 text-right text-xs font-medium text-muted-foreground"><span className="sr-only">{t("suppliers.actions")}</span></TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {result && result.items.length === 0 ? <TableEmptyRow colSpan={columnCount} message="No products found." /> : null}
+          {result?.items.map((product) => {
+            const productName = localize(product.name);
+            return (
               <TableRow key={product.id}>
-                {isAdmin ? <TableCell className="hidden pl-4 md:table-cell"><BulkSelectItem item={productSelectionItem(product)} selection={bulk} /></TableCell> : null}
-                <TableCell className="pl-4">
-                  <Button
-                    type="button"
-                    variant="link"
-                    className="h-auto p-0 font-medium text-foreground"
-                    aria-label={t("products.viewAria", { name: localize(product.name) })}
-                    onClick={() => setViewingId(product.id)}
-                  >
-                    {localize(product.name)}
-                  </Button>
+                {isAdmin ? <TableCell className="hidden py-3.5 pl-5 md:table-cell"><BulkSelectItem item={productSelectionItem(product)} selection={bulk} /></TableCell> : null}
+                <TableCell className={isAdmin ? "py-3.5" : "py-3.5 pl-5"}>
+                  <div className="flex items-center gap-3">
+                    <EntityMonogram name={productName} seed={product.id} />
+                    <div className="min-w-0">
+                      <Button
+                        type="button"
+                        variant="link"
+                        className="block h-auto max-w-full truncate p-0 text-left font-medium text-foreground"
+                        aria-label={t("products.viewAria", { name: productName })}
+                        onClick={() => setViewingId(product.id)}
+                      >
+                        {productName}
+                      </Button>
+                      <span className="block truncate font-mono text-xs text-muted-foreground">
+                        {product.supplierSku}
+                      </span>
+                    </div>
+                  </div>
                 </TableCell>
-                <TableCell className="font-mono text-xs">{product.supplierSku}</TableCell>
-                {supplierId ? null : <TableCell className="hidden md:table-cell">{product.supplierName}</TableCell>}
-                <TableCell className="hidden text-right tabular-nums md:table-cell">{product.minQuantity ?? "—"}</TableCell>
-                <TableCell className="hidden text-right tabular-nums md:table-cell">{formatMoney(product.cost, product.currency)}</TableCell>
-                <TableCell className="hidden md:table-cell">
+                {supplierId ? null : <TableCell className="hidden py-3.5 text-sm md:table-cell">{product.supplierName}</TableCell>}
+                <TableCell className="hidden py-3.5 text-right text-sm tabular-nums md:table-cell">{product.minQuantity ?? "—"}</TableCell>
+                <TableCell className="hidden py-3.5 text-right text-sm tabular-nums md:table-cell">{formatMoney(product.cost, product.currency)}</TableCell>
+                <TableCell className="hidden py-3.5 md:table-cell">
                   {product.attributeSet ? <Badge variant="info">{localize(product.attributeSet.name)}</Badge> : "—"}
                 </TableCell>
-                <TableCell className="hidden md:table-cell">{formatDate(product.updatedAt)}</TableCell>
-                <TableCell className="pr-4">
+                <TableCell className="hidden py-3.5 text-sm text-muted-foreground tabular-nums lg:table-cell">{formatDateShort(product.updatedAt)}</TableCell>
+                <TableCell className="py-3.5 pr-5">
                   <div className="flex justify-end gap-1">
                     <PinItemButton
                       itemType="product"
                       itemId={product.id}
-                      label={localize(product.name)}
+                      label={productName}
                       initialPinned={product.pinned}
                       onChange={() => void queryClient.invalidateQueries({ queryKey: ["products"] })}
                     />
-                    <ShareItemButton itemType="product" itemId={product.id} itemName={localize(product.name)} iconOnly />
+                    <ShareItemButton itemType="product" itemId={product.id} itemName={productName} iconOnly />
                     {isAdmin ? (
                       <>
-                      <IconAction label={t("products.editAria", { name: localize(product.name) })} icon={Pencil} onClick={() => void openEdit(product)} />
-                      <IconAction
-                        label={t("products.deleteAria", { name: localize(product.name) })}
-                        icon={Trash2}
-                        destructive
-                        onClick={() => setDeleting(product)}
-                      />
+                        <IconAction label={t("products.editAria", { name: productName })} icon={Pencil} onClick={() => void openEdit(product)} />
+                        <IconAction
+                          label={t("products.deleteAria", { name: productName })}
+                          icon={Trash2}
+                          destructive
+                          onClick={() => setDeleting(product)}
+                        />
                       </>
                     ) : null}
                   </div>
                 </TableCell>
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            );
+          })}
+        </TableBody>
+      </Table>
 
-        {result ? <PaginationControls total={result.total} pageSize={pageSize} page={page} onPageChange={list.setPage} /> : null}
-      </PageLayout>
+      {result ? <PaginationControls total={result.total} pageSize={pageSize} page={page} onPageChange={list.setPage} /> : null}
+    </>
+  );
+
+  return (
+    <>
+      {supplierId ? (
+        <PageLayout
+          toolbar={
+            <>
+              <div className="flex flex-row items-center gap-3">
+                <h2 className="text-base font-semibold">{t("products.title")}</h2>
+                <SearchForm
+                  label={t("products.searchLabel")}
+                  placeholder={t("products.searchPlaceholder")}
+                  value={list.searchInput}
+                  onChange={list.setSearchInput}
+                  onSearch={list.submitSearch}
+                />
+              </div>
+              {isAdmin ? (
+                <Button size="lg" onClick={() => setEditing("new")}>
+                  <Plus />
+                  {t("products.createProduct")}
+                </Button>
+              ) : null}
+            </>
+          }
+          filters={filterControls}
+        >
+          {tableContent}
+        </PageLayout>
+      ) : (
+        <DirectoryListLayout
+          eyebrow={t("directory.productsEyebrow")}
+          title={t("products.title")}
+          subtitle={t("directory.productsSubtitle")}
+          allTabLabel={t("directory.allProducts")}
+          allTabIcon={Package}
+          allTotal={result?.allTotal ?? result?.total}
+          pinnedTotal={result?.pinnedTotal}
+          pinnedOnly={pinnedOnly}
+          onPinnedOnlyChange={(value) => list.setFilter("pinned", value ? "true" : null)}
+          statusLabel={t("directory.productsStatus")}
+          actions={
+            isAdmin ? (
+              <Button size="lg" onClick={() => setEditing("new")}>
+                <Plus />
+                {t("products.createProduct")}
+              </Button>
+            ) : null
+          }
+          searchLabel={t("products.searchLabel")}
+          searchPlaceholder={t("products.searchPlaceholder")}
+          searchValue={list.searchInput}
+          onSearchChange={list.setSearchInput}
+          onSearchSubmit={list.submitSearch}
+          onSearchClear={() => list.setSearch("")}
+          filters={filterControls}
+        >
+          {tableContent}
+        </DirectoryListLayout>
+      )}
 
       {editing ? (
         <ProductForm

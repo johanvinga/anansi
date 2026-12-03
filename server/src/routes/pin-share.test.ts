@@ -157,6 +157,24 @@ describe("pinned and shared items", () => {
     expect(inactive.status).toBe(400);
   });
 
+  it("filters lists to pinned items and reports allTotal and pinnedTotal", async () => {
+    const reader = await db.user.findUniqueOrThrow({ where: { email: READER.email } });
+    const [, s2] = await Promise.all([
+      db.supplier.create({ data: { name: "Alpha Supply", nameKey: "alpha supply" } }),
+      db.supplier.create({ data: { name: "Beta Supply", nameKey: "beta supply" } }),
+    ]);
+    await db.pinnedItem.create({ data: { userId: reader.id, itemType: "supplier", itemId: s2.id } });
+
+    const all = await request(app.server).get("/api/v1/suppliers?page=1&pageSize=10").set("Cookie", readerCookie);
+    expect(all.status).toBe(200);
+    expect(all.body).toMatchObject({ total: 2, allTotal: 2, pinnedTotal: 1 });
+
+    const onlyPinned = await request(app.server).get("/api/v1/suppliers?page=1&pageSize=10&pinned=true").set("Cookie", readerCookie);
+    expect(onlyPinned.status).toBe(200);
+    expect(onlyPinned.body).toMatchObject({ total: 1, allTotal: 2, pinnedTotal: 1 });
+    expect(onlyPinned.body.items.map((item: { id: string }) => item.id)).toEqual([s2.id]);
+  });
+
   it("requires authentication", async () => {
     const supplier = await createSupplier();
     const res = await request(app.server)

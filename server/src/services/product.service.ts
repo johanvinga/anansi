@@ -51,6 +51,7 @@ export interface ProductUpdateInput extends ProductInput {
 export interface ListProductsFilters {
   supplierId?: string | undefined;
   q?: string | undefined;
+  pinned?: boolean | undefined;
   tag?: string[] | undefined;
   uncategorized?: boolean | undefined;
   page: number;
@@ -287,18 +288,25 @@ export async function listProducts(db: Database, request: AuditRequestContext, f
       : undefined,
     AND: tagFilters.length ? [{ OR: tagFilters }] : undefined,
   };
-  const total = await db.product.count({ where });
-  const { rows, pinnedIds } = await listPinnedFirst(db, request.actor.userId, "product", filters, {
-    matchingIds: async (ids) =>
-      (await db.product.findMany({ where: { AND: [where, { id: { in: ids } }] }, select: { id: true } })).map((row) => row.id),
-    fetch: (id, window) =>
-      db.product.findMany({
-        where: { AND: [where, { id }] },
-        include: listInclude,
-        orderBy: [{ nameEn: "asc" }, { id: "asc" }],
-        ...window,
-      }),
-  });
+  const allTotal = await db.product.count({ where });
+  const { rows, pinnedIds, pinnedTotal } = await listPinnedFirst(
+    db,
+    request.actor.userId,
+    "product",
+    filters,
+    {
+      matchingIds: async (ids) =>
+        (await db.product.findMany({ where: { AND: [where, { id: { in: ids } }] }, select: { id: true } })).map((row) => row.id),
+      fetch: (id, window) =>
+        db.product.findMany({
+          where: { AND: [where, { id }] },
+          include: listInclude,
+          orderBy: [{ nameEn: "asc" }, { id: "asc" }],
+          ...window,
+        }),
+    },
+    filters.pinned,
+  );
   await recordAudit(db, request, {
     action: AuditAction.PRODUCT_LIST,
     outcome: "success",
@@ -307,7 +315,9 @@ export async function listProducts(db: Database, request: AuditRequestContext, f
   });
   return {
     items: rows.map((row) => ({ ...toProductSummary(row), pinned: pinnedIds.has(row.id) })),
-    total,
+    total: filters.pinned ? pinnedTotal : allTotal,
+    allTotal,
+    pinnedTotal,
     page: filters.page,
     pageSize: filters.pageSize,
   };

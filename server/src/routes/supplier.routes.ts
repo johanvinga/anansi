@@ -39,6 +39,7 @@ const supplierBodySchema = z.object({
 
 const listQuerySchema = paginationSchema.extend({
   q: z.string().trim().max(200).optional(),
+  pinned: z.enum(["true", "false"]).optional().transform((value) => value === "true"),
   tag: z
     .preprocess(
       (value) => (value === undefined ? [] : Array.isArray(value) ? value : [value]),
@@ -82,6 +83,7 @@ export function registerSupplierRoutes(
     const query = parseInput(listQuerySchema, request.query);
     return listSuppliers(deps.db, context(request), {
       q: query.q || undefined,
+      pinned: query.pinned,
       tagIds: query.tag,
       page: query.page,
       pageSize: query.pageSize,

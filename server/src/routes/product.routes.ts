@@ -72,6 +72,7 @@ const productUpdateSchema = productBodySchema.extend({
 const listQuerySchema = paginationSchema.extend({
   q: z.string().trim().max(200).optional(),
   supplierId: uuidSchema.optional(),
+  pinned: z.enum(["true", "false"]).optional().transform((value) => value === "true"),
   tag: z.preprocess(
     (value) => value === undefined ? [] : Array.isArray(value) ? value : [value],
     z.array(uuidSchema).max(20),

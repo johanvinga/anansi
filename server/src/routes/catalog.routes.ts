@@ -125,6 +125,7 @@ const supplierReviewSchema = z.object({
 const globalListQuerySchema = paginationSchema.extend({
   q: z.string().trim().max(200).optional(),
   status: z.enum(CatalogAnalysisStatus).optional(),
+  pinned: z.enum(["true", "false"]).optional().transform((value) => value === "true"),
   anchorId: uuidSchema.optional(),
   tag: z
     .preprocess(
@@ -152,6 +153,7 @@ export function registerCatalogRoutes(app: FastifyInstance, deps: CatalogRouteDe
     return listAllCatalogs(deps.db, context(request), {
       q: query.q || undefined,
       status: query.status,
+      pinned: query.pinned,
       anchorId: query.anchorId,
       tagIds: query.tag,
       page: query.page,
