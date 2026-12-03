@@ -1,8 +1,8 @@
 ﻿import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { BookOpen, Download, Eye, History, MoreHorizontal, Pencil, Pin, ScanSearch, Sparkles, Trash2 } from "lucide-react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { BookOpen, Download, Eye, History, MoreHorizontal, Pencil, Plus, ScanSearch, Sparkles, Trash2 } from "lucide-react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -14,17 +14,18 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiRequest, errorMessage } from "../../api/client";
+import { formatDateShort, formatSize } from "../../api/format";
 import { loadSettings } from "../../api/settings";
 import type { CatalogAnalysisStatus, CatalogWithSupplier } from "../../api/types";
 import { useAuth } from "../../auth/auth-state";
 import { ErrorAlert, SuccessAlert } from "../../components/error-alert";
 import { BulkDeleteControls, BulkSelectItem, BulkSelectPage } from "../../components/bulk-delete";
 import { useBulkDelete } from "../../hooks/use-bulk-delete";
+import { DirectoryListLayout } from "../../components/directory-list-layout";
+import { EntityMonogram } from "../../components/entity-monogram";
 import { TagBadgeList } from "../../components/tag-badge-list";
 import { TagFilter } from "../../components/tag-filter";
-import { PageLayout } from "../../components/page-layout";
 import { PaginationControls } from "../../components/pagination-controls";
-import { SearchForm } from "../../components/search-form";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
 import { catalogListKey, loadCatalogList } from "./catalog-list";
@@ -148,11 +149,13 @@ function CatalogActions({
 export function CatalogsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
+  const { search: listSearch } = useLocation();
   const isAdmin = user?.role === "admin";
   const list = usePagedList();
   const { search, page, pageSize } = list;
   const categoryIds = list.getFilters("tag");
   const status = list.getFilter("status");
+  const pinnedOnly = list.getFilter("pinned") === "true";
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reviewing, setReviewing] = useState<CatalogWithSupplier | null>(null);
   const [editing, setEditing] = useState<CatalogWithSupplier | null>(null);
@@ -169,10 +172,10 @@ export function CatalogsPage() {
   const batchEnabled = analysisEnabled && settingsQuery.data?.catalogBatchEnabled === true;
   const showAnalysisStatus = analysisEnabled || Boolean(status);
   function loadCatalogs(targetPage: number, size: number) {
-    return loadCatalogList({ page: targetPage, pageSize: size, search, status, categoryIds });
+    return loadCatalogList({ page: targetPage, pageSize: size, search, status, categoryIds, pinnedOnly });
   }
   const catalogsQuery = useQuery({
-    queryKey: catalogListKey({ page, pageSize, search, status, categoryIds }),
+    queryKey: catalogListKey({ page, pageSize, search, status, categoryIds, pinnedOnly }),
     queryFn: () => loadCatalogs(page, pageSize),
     placeholderData: keepPreviousData,
     // Keep the list fresh while analysis jobs fill in suppliers and tags.
@@ -184,7 +187,7 @@ export function CatalogsPage() {
   const result = catalogsQuery.data;
   usePageClamp(list, result?.total);
   const bulk = useBulkDelete({
-    scope: JSON.stringify({ search, categoryIds, status }),
+    scope: JSON.stringify({ search, categoryIds, status, pinnedOnly }),
     endpoint: "catalogs",
     loadPage: async (targetPage, size) => {
       const response = await loadCatalogs(targetPage, size);
@@ -248,18 +251,19 @@ export function CatalogsPage() {
 
   return (
     <>
-      <PageLayout
+      <DirectoryListLayout
+        eyebrow={t("directory.catalogsEyebrow")}
         title={t("catalogs.title")}
-        breadcrumbs={[{ label: t("catalogs.title") }]}
-        toolbar={
+        subtitle={t("directory.catalogsSubtitle")}
+        allTabLabel={t("directory.allCatalogs")}
+        allTabIcon={BookOpen}
+        allTotal={result?.allTotal ?? result?.total}
+        pinnedTotal={result?.pinnedTotal}
+        pinnedOnly={pinnedOnly}
+        onPinnedOnlyChange={(value) => list.setFilter("pinned", value ? "true" : null)}
+        statusLabel={t("directory.catalogsStatus")}
+        actions={
           <>
-            <SearchForm
-              label={t("catalogs.searchLabel")}
-              placeholder={t("catalogs.searchPlaceholder")}
-              value={list.searchInput}
-              onChange={list.setSearchInput}
-              onSearch={list.submitSearch}
-            />
             {isAdmin && batchEnabled ? (
               <Button size="lg" variant={runsOpen ? "secondary" : "outline"} onClick={() => setRunsOpen((open) => !open)}>
                 <History />
@@ -268,15 +272,22 @@ export function CatalogsPage() {
             ) : null}
             {isAdmin ? (
               <Button size="lg" onClick={() => setUploadOpen(true)}>
+                <Plus />
                 {t("catalogs.uploadCatalog")}
               </Button>
             ) : null}
           </>
         }
+        searchLabel={t("catalogs.searchLabel")}
+        searchPlaceholder={t("catalogs.searchPlaceholder")}
+        searchValue={list.searchInput}
+        onSearchChange={list.setSearchInput}
+        onSearchSubmit={list.submitSearch}
+        onSearchClear={() => list.setSearch("")}
         filters={
           <>
             <TagFilter selected={categoryIds} onChange={(ids) => list.setFilters("tag", ids)} />
-            <div className="w-56">
+            <div className="w-48">
               <SelectField
                 hideLabel
                 label={t("catalogs.statusFilter")}
@@ -293,12 +304,12 @@ export function CatalogsPage() {
       >
 
         {deleteError || populateError || catalogsQuery.error || settingsQuery.error ? (
-          <div className="px-4 pb-4">
+          <div className="px-5 py-3">
             <ErrorAlert message={deleteError ?? populateError ?? (catalogsQuery.error ? errorMessage(catalogsQuery.error) : settingsQuery.error ? errorMessage(settingsQuery.error) : null)} />
           </div>
         ) : null}
         {populateNotice ? (
-          <div className="px-4 pb-4">
+          <div className="px-5 py-3">
             <SuccessAlert message={populateNotice} />
           </div>
         ) : null}
@@ -325,41 +336,65 @@ export function CatalogsPage() {
           />
         ) : null}
         <Table aria-label={t("catalogs.title")}>
-          <TableHeader className="bg-muted/50">
+          <TableHeader className="bg-muted/30">
             <TableRow>
-              {isAdmin ? <TableHead className="hidden w-10 pl-4 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
-              <TableHead className="pl-4">{t("catalogs.catalogName")}</TableHead>
-              <TableHead className="hidden md:table-cell">{t("catalogs.supplier")}</TableHead>
-              <TableHead className="hidden md:table-cell">{t("catalogs.catalogCategories")}</TableHead>
-              {showAnalysisStatus ? <TableHead className="hidden md:table-cell">{t("catalogs.analysis")}</TableHead> : null}
-              <TableHead className="pr-4 text-right">{t("suppliers.actions")}</TableHead>
+              {isAdmin ? <TableHead className="hidden w-10 pl-5 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
+              <TableHead className={isAdmin ? "py-3 text-xs font-medium text-muted-foreground" : "py-3 pl-5 text-xs font-medium text-muted-foreground"}>{t("catalogs.catalogName")}</TableHead>
+              <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("catalogs.supplier")}</TableHead>
+              <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("catalogs.catalogCategories")}</TableHead>
+              {showAnalysisStatus ? <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("catalogs.analysis")}</TableHead> : null}
+              <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground lg:table-cell">{t("directory.dateAdded")}</TableHead>
+              <TableHead className="py-3 pr-5 text-right text-xs font-medium text-muted-foreground"><span className="sr-only">{t("suppliers.actions")}</span></TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {result && result.items.length === 0 ? (
-              <TableEmptyRow colSpan={(showAnalysisStatus ? 5 : 4) + (isAdmin ? 1 : 0)} message={t("catalogs.noCatalogsFound")} />
+              <TableEmptyRow colSpan={(showAnalysisStatus ? 6 : 5) + (isAdmin ? 1 : 0)} message={t("catalogs.noCatalogsFound")} />
             ) : null}
             {result?.items.map((catalog) => (
               <TableRow key={catalog.id}>
-                {isAdmin ? <TableCell className="hidden pl-4 md:table-cell"><BulkSelectItem item={{ id: catalog.id, label: catalog.name }} selection={bulk} /></TableCell> : null}
-                <TableCell className="pl-4 font-medium">
-                  <span className="inline-flex items-center gap-2">
-                    {catalog.name}
-                    {catalog.pinned ? (
-                      <Pin className="size-3.5 fill-current text-primary" aria-label={t("pins.pinned")} />
-                    ) : null}
-                  </span>
+                {isAdmin ? <TableCell className="hidden py-3.5 pl-5 md:table-cell"><BulkSelectItem item={{ id: catalog.id, label: catalog.name }} selection={bulk} /></TableCell> : null}
+                <TableCell className={isAdmin ? "py-3.5" : "py-3.5 pl-5"}>
+                  <div className="flex items-center gap-3">
+                    <EntityMonogram name={catalog.name} seed={catalog.id} />
+                    <div className="min-w-0">
+                      <Link
+                        to={`/catalogs/${catalog.id}/workspace${listSearch}`}
+                        className="block truncate font-medium text-foreground hover:underline"
+                      >
+                        {catalog.name}
+                      </Link>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {[catalog.version, formatSize(catalog.sizeBytes)].filter(Boolean).join(" · ")}
+                      </span>
+                    </div>
+                  </div>
                 </TableCell>
-                <TableCell className="hidden md:table-cell">{catalog.supplierName ?? t("catalogs.unassigned")}</TableCell>
-                <TableCell className="hidden md:table-cell">
+                <TableCell className="hidden py-3.5 text-sm md:table-cell">
+                  {catalog.supplierId && catalog.supplierName ? (
+                    <Link
+                      to={`/suppliers/${catalog.supplierId}`}
+                      state={{ returnTo: `/catalogs${listSearch}`, returnSource: "catalogs" }}
+                      className="text-foreground hover:underline"
+                    >
+                      {catalog.supplierName}
+                    </Link>
+                  ) : (
+                    <span className="text-muted-foreground">{t("catalogs.unassigned")}</span>
+                  )}
+                </TableCell>
+                <TableCell className="hidden py-3.5 md:table-cell">
                   <TagBadgeList tags={catalog.tags} />
                 </TableCell>
-                {showAnalysisStatus ? <TableCell className="hidden md:table-cell">
+                {showAnalysisStatus ? <TableCell className="hidden py-3.5 md:table-cell">
                   <Badge variant={catalog.analysisStatus === "failed" ? "destructive" : "secondary"}>
                     {t(`catalogs.analysisStatus.${catalog.analysisStatus}`)}
                   </Badge>
                 </TableCell> : null}
-                <TableCell className="pr-4 text-right">
+                <TableCell className="hidden py-3.5 text-sm text-muted-foreground tabular-nums lg:table-cell">
+                  {formatDateShort(catalog.createdAt)}
+                </TableCell>
+                <TableCell className="py-3.5 pr-5 text-right">
                   <CatalogActions
                     catalog={catalog}
                     isAdmin={isAdmin}
@@ -379,7 +414,7 @@ export function CatalogsPage() {
         {result ? (
           <PaginationControls total={result.total} pageSize={pageSize} page={page} onPageChange={list.setPage} />
         ) : null}
-      </PageLayout>
+      </DirectoryListLayout>
 
       {uploadOpen ? (
         <UploadCatalogDialog

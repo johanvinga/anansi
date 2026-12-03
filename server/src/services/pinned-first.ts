@@ -19,6 +19,7 @@ export interface PinnedFirstSource<Row extends { id: string }> {
 export interface PinnedFirstResult<Row> {
   rows: Row[];
   pinnedIds: Set<string>;
+  pinnedTotal: number;
 }
 
 export async function matchingPinnedOrder(
@@ -49,6 +50,7 @@ export async function listPinnedFirst<Row extends { id: string }>(
   itemType: PinnedListItemType,
   page: PageRequest | null,
   source: PinnedFirstSource<Row>,
+  pinnedOnly = false,
 ): Promise<PinnedFirstResult<Row>> {
   const pinnedOrder = await matchingPinnedOrder(db, userId, itemType, source.matchingIds);
 
@@ -59,6 +61,10 @@ export async function listPinnedFirst<Row extends { id: string }>(
   const byId = new Map(pinnedRows.map((row) => [row.id, row]));
   const orderedPinned = pinnedSlice.flatMap((id) => byId.get(id) ?? []);
 
+  if (pinnedOnly) {
+    return { rows: orderedPinned, pinnedIds: new Set(pinnedOrder), pinnedTotal: pinnedOrder.length };
+  }
+
   const remaining = page ? page.pageSize - pinnedSlice.length : undefined;
   const rest =
     remaining === undefined || remaining > 0
@@ -68,5 +74,5 @@ export async function listPinnedFirst<Row extends { id: string }>(
         )
       : [];
 
-  return { rows: [...orderedPinned, ...rest], pinnedIds: new Set(pinnedOrder) };
+  return { rows: [...orderedPinned, ...rest], pinnedIds: new Set(pinnedOrder), pinnedTotal: pinnedOrder.length };
 }

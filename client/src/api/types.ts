@@ -15,6 +15,8 @@ export interface CurrentUser {
 export interface Page<T> {
   items: T[];
   total: number;
+  allTotal?: number;
+  pinnedTotal?: number;
   page: number;
   pageSize: number;
 }

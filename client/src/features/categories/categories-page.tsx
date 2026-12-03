@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { ChevronRight, FolderInput, Pencil, Plus, Trash2 } from "lucide-react";
+import { ChevronRight, FolderInput, FolderTree, Pencil, Plus, Trash2 } from "lucide-react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import {
@@ -16,15 +16,16 @@ import {
 import { FieldGroup } from "@/components/ui/field";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ApiError, apiRequest, errorMessage } from "../../api/client";
+import { formatDateShort } from "../../api/format";
 import { localize } from "../../api/translations";
 import type { Category } from "../../api/types";
 import { useAuth } from "../../auth/auth-state";
+import { DirectoryListLayout } from "../../components/directory-list-layout";
+import { EntityMonogram } from "../../components/entity-monogram";
 import { ErrorAlert } from "../../components/error-alert";
 import { FormField } from "../../components/form-field";
 import { IconAction } from "../../components/icon-action";
-import { PageLayout } from "../../components/page-layout";
 import { PaginationControls } from "../../components/pagination-controls";
-import { SearchForm } from "../../components/search-form";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
 import { TagBadgeList } from "../../components/tag-badge-list";
@@ -101,54 +102,57 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
 
   return (
     <>
-      <PageLayout
+      <DirectoryListLayout
+        eyebrow={t("directory.categoriesEyebrow")}
         title={title}
+        subtitle={t("directory.categoriesSubtitle")}
         breadcrumbs={breadcrumbs}
-        toolbar={
-          <>
-            <SearchForm
-              label={t("categories.searchLabel")}
-              placeholder={t("categories.searchPlaceholder")}
-              value={list.searchInput}
-              onChange={list.setSearchInput}
-              onSearch={list.submitSearch}
-            />
-            {isAdmin ? (
-              <div className="ml-auto flex items-center gap-1">
-                {currentCategory ? (
-                  <>
-                    <IconAction label={t("categories.renameAria", { name: localize(currentCategory.name) })} icon={Pencil} onClick={() => setRenaming(currentCategory)} />
-                    <IconAction label={t("categories.moveAria", { name: localize(currentCategory.name) })} icon={FolderInput} onClick={() => setMoving(currentCategory)} />
-                    <IconAction
-                      label={t("suppliers.deleteAria", { name: localize(currentCategory.name) })}
-                      icon={Trash2}
-                      destructive
-                      onClick={() => setDeleting(currentCategory)}
-                    />
-                  </>
-                ) : null}
-                <Button size="lg" onClick={() => setCreateOpen(true)}>
-                  <Plus />
-                  {t("categories.addCategory")}
-                </Button>
-              </div>
-            ) : null}
-          </>
+        allTabLabel={currentCategory ? t("directory.subcategories") : t("directory.allCategories")}
+        allTabIcon={FolderTree}
+        allTotal={loaded ? categories.length : undefined}
+        statusLabel={t("directory.categoriesStatus")}
+        actions={
+          isAdmin ? (
+            <div className="flex items-center gap-1">
+              {currentCategory ? (
+                <>
+                  <IconAction label={t("categories.renameAria", { name: localize(currentCategory.name) })} icon={Pencil} onClick={() => setRenaming(currentCategory)} />
+                  <IconAction label={t("categories.moveAria", { name: localize(currentCategory.name) })} icon={FolderInput} onClick={() => setMoving(currentCategory)} />
+                  <IconAction
+                    label={t("suppliers.deleteAria", { name: localize(currentCategory.name) })}
+                    icon={Trash2}
+                    destructive
+                    onClick={() => setDeleting(currentCategory)}
+                  />
+                </>
+              ) : null}
+              <Button size="lg" onClick={() => setCreateOpen(true)}>
+                <Plus />
+                {t("categories.addCategory")}
+              </Button>
+            </div>
+          ) : null
         }
+        searchLabel={t("categories.searchLabel")}
+        searchPlaceholder={t("categories.searchPlaceholder")}
+        searchValue={list.searchInput}
+        onSearchChange={list.setSearchInput}
+        onSearchSubmit={list.submitSearch}
+        onSearchClear={() => list.setSearch("")}
       >
         {categoriesQuery.error ? (
-          <div className="px-4 pb-4">
+          <div className="px-5 py-3">
             <ErrorAlert message={errorMessage(categoriesQuery.error)} />
           </div>
         ) : null}
 
         <Table aria-label={t("categories.title")}>
-          <TableHeader className="bg-muted/50">
+          <TableHeader className="bg-muted/30">
             <TableRow>
-              <TableHead className="pl-4">{t("suppliers.name")}</TableHead>
-              <TableHead>{t("categories.parent")}</TableHead>
-              <TableHead>{t("categories.created")}</TableHead>
-              {isAdmin ? <TableHead className="pr-4 text-right">{t("suppliers.actions")}</TableHead> : null}
+              <TableHead className="py-3 pl-5 text-xs font-medium text-muted-foreground">{t("suppliers.name")}</TableHead>
+              <TableHead className="py-3 text-xs font-medium text-muted-foreground">{t("categories.parent")}</TableHead>
+              <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("directory.dateAdded")}</TableHead>
+              {isAdmin ? <TableHead className="py-3 pr-5 text-right text-xs font-medium text-muted-foreground"><span className="sr-only">{t("suppliers.actions")}</span></TableHead> : null}
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -158,49 +162,63 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
                 message={t(currentCategory && !search ? "categories.noChildCategories" : "categories.noCategories")}
               />
             ) : null}
-            {pagedCategories.map((category) => (
-              <TableRow key={category.id}>
-                <TableCell className="pl-4 font-medium">
-                  <Link className="inline-flex items-center gap-1 hover:underline" to={`/categories/${category.id}`}>
-                    {localize(category.name)}
-                    <ChevronRight className="size-4 text-muted-foreground" aria-hidden="true" />
-                  </Link>
-                </TableCell>
-                <TableCell>
-                  {category.path.length > 1 ? (
-                    <span className="inline-flex flex-wrap items-center">
-                      {category.path.slice(0, -1).map((part, index) => (
-                        <span key={part.id} className="inline-flex items-center">
-                          {index > 0 ? <span className="px-1 text-muted-foreground" aria-hidden="true">/</span> : null}
-                          <Link className="hover:underline" to={`/categories/${part.id}`}>
-                            {localize(part.name)}
-                          </Link>
-                        </span>
-                      ))}
-                    </span>
-                  ) : (
-                    <Link className="hover:underline" to="/categories">
-                      {t("categories.root")}
-                    </Link>
-                  )}
-                </TableCell>
-                <TableCell>{new Date(category.createdAt).toLocaleDateString()}</TableCell>
-                {isAdmin ? (
-                  <TableCell className="pr-4">
-                    <div className="flex justify-end gap-1">
-                      <IconAction label={t("categories.renameAria", { name: localize(category.name) })} icon={Pencil} onClick={() => setRenaming(category)} />
-                      <IconAction label={t("categories.moveAria", { name: localize(category.name) })} icon={FolderInput} onClick={() => setMoving(category)} />
-                      <IconAction
-                        label={t("suppliers.deleteAria", { name: localize(category.name) })}
-                        icon={Trash2}
-                        destructive
-                        onClick={() => setDeleting(category)}
-                      />
+            {pagedCategories.map((category) => {
+              const displayName = localize(category.name);
+              const secondaryName = category.name.fr !== category.name.en ? (displayName === category.name.en ? category.name.fr : category.name.en) : null;
+              return (
+                <TableRow key={category.id}>
+                  <TableCell className="py-3.5 pl-5">
+                    <div className="flex items-center gap-3">
+                      <EntityMonogram name={displayName} seed={category.id} />
+                      <div className="min-w-0">
+                        <Link className="inline-flex items-center gap-1 font-medium text-foreground hover:underline" to={`/categories/${category.id}`}>
+                          <span className="truncate">{displayName}</span>
+                          <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+                        </Link>
+                        {secondaryName ? (
+                          <span className="block truncate text-xs text-muted-foreground">{secondaryName}</span>
+                        ) : null}
+                      </div>
                     </div>
                   </TableCell>
-                ) : null}
-              </TableRow>
-            ))}
+                  <TableCell className="py-3.5 text-sm">
+                    {category.path.length > 1 ? (
+                      <span className="inline-flex flex-wrap items-center">
+                        {category.path.slice(0, -1).map((part, index) => (
+                          <span key={part.id} className="inline-flex items-center">
+                            {index > 0 ? <span className="px-1 text-muted-foreground" aria-hidden="true">/</span> : null}
+                            <Link className="hover:underline" to={`/categories/${part.id}`}>
+                              {localize(part.name)}
+                            </Link>
+                          </span>
+                        ))}
+                      </span>
+                    ) : (
+                      <Link className="text-muted-foreground hover:text-foreground hover:underline" to="/categories">
+                        {t("categories.root")}
+                      </Link>
+                    )}
+                  </TableCell>
+                  <TableCell className="hidden py-3.5 text-sm text-muted-foreground tabular-nums md:table-cell">
+                    {formatDateShort(category.createdAt)}
+                  </TableCell>
+                  {isAdmin ? (
+                    <TableCell className="py-3.5 pr-5">
+                      <div className="flex justify-end gap-1">
+                        <IconAction label={t("categories.renameAria", { name: displayName })} icon={Pencil} onClick={() => setRenaming(category)} />
+                        <IconAction label={t("categories.moveAria", { name: displayName })} icon={FolderInput} onClick={() => setMoving(category)} />
+                        <IconAction
+                          label={t("suppliers.deleteAria", { name: displayName })}
+                          icon={Trash2}
+                          destructive
+                          onClick={() => setDeleting(category)}
+                        />
+                      </div>
+                    </TableCell>
+                  ) : null}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
         {loaded ? (
@@ -208,7 +226,7 @@ function CategoryDirectory({ categoryId }: CategoryDirectoryProps) {
         ) : null}
 
         {currentCategory ? <CategoryCatalogsSection categoryId={currentCategory.id} /> : null}
-      </PageLayout>
+      </DirectoryListLayout>
 
       {createOpen ? (
         <CreateCategoryDialog

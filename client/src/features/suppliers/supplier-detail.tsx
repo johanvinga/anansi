@@ -24,6 +24,8 @@ export type DetailTab = "details" | "categories" | "assets" | "catalogs" | "prod
 interface SupplierDetailProps {
   supplierId: string;
   tab?: DetailTab;
+  backLabel?: string;
+  parentBreadcrumb?: { label: string; to: string };
   onTabChange?: (tab: DetailTab) => void;
   onBack: () => void;
   onDeleted: () => void;
@@ -45,6 +47,8 @@ const DETAIL_TABS: DetailTabItem[] = [
 export function SupplierDetail({
   supplierId,
   tab: controlledTab,
+  backLabel,
+  parentBreadcrumb,
   onTabChange,
   onBack,
   onDeleted,
@@ -90,11 +94,12 @@ export function SupplierDetail({
 
   const currentTabLabel = t(DETAIL_TABS.find((item) => item.id === tab)?.labelKey ?? "suppliers.tabDetails");
   const supplierLabel = supplier?.name ?? t("suppliers.title");
+  const rootCrumb = parentBreadcrumb ?? { label: t("suppliers.title"), to: "/suppliers" };
   const breadcrumbItems =
     tab === "details"
-      ? [{ label: "Suppliers", to: "/suppliers" }, { label: supplierLabel }]
+      ? [rootCrumb, { label: supplierLabel }]
       : [
-          { label: "Suppliers", to: "/suppliers" },
+          rootCrumb,
           { label: supplierLabel, to: `/suppliers/${supplierId}` },
           { label: currentTabLabel },
         ];
@@ -105,9 +110,9 @@ export function SupplierDetail({
         title={supplierLabel}
         breadcrumbs={breadcrumbItems}
         actions={
-          <Button variant="ghost" size="sm" onClick={onBack}>
+          <Button variant="outline" size="sm" onClick={onBack}>
             <ArrowLeft />
-            {t("suppliers.backToSuppliers")}
+            {backLabel ?? t("suppliers.backToSuppliers")}
           </Button>
         }
       />

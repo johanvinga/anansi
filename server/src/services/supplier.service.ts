@@ -27,6 +27,7 @@ export interface SupplierInput {
 
 export interface ListSuppliersFilters {
   q?: string | undefined;
+  pinned?: boolean | undefined;
   tagIds: string[];
   page: number;
   pageSize: number;
@@ -128,24 +129,33 @@ export async function listSuppliers(db: Database, request: AuditRequestContext, 
         : undefined,
   };
 
-  const total = await db.supplier.count({ where });
-  const { rows, pinnedIds } = await listPinnedFirst(db, request.actor.userId, "supplier", filters, {
-    matchingIds: async (ids) =>
-      (await db.supplier.findMany({ where: { AND: [where, { id: { in: ids } }] }, select: { id: true } })).map((row) => row.id),
-    fetch: (id, window) =>
-      db.supplier.findMany({
-        where: { AND: [where, { id }] },
-        include: detailInclude,
-        orderBy: [{ name: "asc" }, { id: "asc" }],
-        ...window,
-      }),
-  });
+  const allTotal = await db.supplier.count({ where });
+  const { rows, pinnedIds, pinnedTotal } = await listPinnedFirst(
+    db,
+    request.actor.userId,
+    "supplier",
+    filters,
+    {
+      matchingIds: async (ids) =>
+        (await db.supplier.findMany({ where: { AND: [where, { id: { in: ids } }] }, select: { id: true } })).map((row) => row.id),
+      fetch: (id, window) =>
+        db.supplier.findMany({
+          where: { AND: [where, { id }] },
+          include: detailInclude,
+          orderBy: [{ name: "asc" }, { id: "asc" }],
+          ...window,
+        }),
+    },
+    filters.pinned,
+  );
 
   const inherited = await derivedTagsBySupplier(db, rows.map((row) => row.id));
   await recordAudit(db, request, { action: AuditAction.SUPPLIER_LIST, outcome: "success" });
   return {
     items: rows.map((row) => ({ ...toSupplierDto(row, inherited.get(row.id)), pinned: pinnedIds.has(row.id) })),
-    total,
+    total: filters.pinned ? pinnedTotal : allTotal,
+    allTotal,
+    pinnedTotal,
     page: filters.page,
     pageSize: filters.pageSize,
   };

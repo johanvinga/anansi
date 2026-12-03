@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type UIEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
-import { Filter } from "lucide-react";
+import { ChevronDown, Tag as TagIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -101,8 +101,9 @@ export function TagFilter({ selected, onChange, uncategorized = false, onUncateg
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button type="button" variant="outline">
-          <Filter />
+          <TagIcon />
           Tags{selected.length ? ` (${selected.length})` : ""}
+          <ChevronDown className="size-3.5 text-muted-foreground" />
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-80 max-w-[90vw]">
