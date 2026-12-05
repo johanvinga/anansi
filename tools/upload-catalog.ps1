@@ -56,7 +56,7 @@ function Write-CatalogUploadFailure {
     }
 
     $entry = "[{0}] {1}: {2}" -f (Get-Date -Format "o"), $Path, $Message
-    Add-Content -LiteralPath $script:failureLogPath -Value $entry
+    Add-Content -LiteralPath $script:failureLogPath -Value $entry -Encoding UTF8
     [Console]::Error.WriteLine($entry)
 }
 
@@ -106,7 +106,7 @@ if ($PSCmdlet.ParameterSetName -eq "Single") {
         throw "CsvPath must refer to a CSV file, not a directory."
     }
 
-    $rows = @(Import-Csv -LiteralPath $csvFile.FullName)
+    $rows = @(Import-Csv -LiteralPath $csvFile.FullName -Encoding UTF8)
     if ($rows.Count -eq 0) {
         throw "CSV file must contain a FilePath header and at least one data row."
     }
@@ -180,7 +180,7 @@ try {
             $fileContent.Headers.ContentType = [System.Net.Http.Headers.MediaTypeHeaderValue]::new("application/pdf")
             $form.Add($fileContent, "file", $upload.File.Name)
             if ($upload.HasName) {
-                $form.Add([System.Net.Http.StringContent]::new($upload.Name), "name")
+                $form.Add([System.Net.Http.StringContent]::new($upload.Name, [System.Text.Encoding]::UTF8), "name")
             }
 
             $request = [System.Net.Http.HttpRequestMessage]::new(

@@ -169,6 +169,39 @@ describe("catalog analysis status and recent views", () => {
     expect(await db.catalogTag.findMany({ where: { catalogId } })).toMatchObject([{ tagId: existing.id }]);
   });
 
+  it("passes the active tag hierarchy to Prompt B and attaches new tags under their matched parent", async () => {
+    const root = await db.tag.create({
+      data: { nameEn: "Kitchen & Cooking", nameFr: "Cuisine et cuisson", nameKey: "kitchen & cooking" },
+    });
+    const group = await db.tag.create({
+      data: { nameEn: "Refrigeration & Cooling", nameFr: "Réfrigération", nameKey: "refrigeration & cooling", parentId: root.id },
+    });
+    const catalogId = await uploadCatalog("Grouped tags");
+    const job = await db.catalogExtractionJob.create({ data: { catalogId, prompt: "tags" } });
+    const storage = {
+      openRead: async function* () { yield PDF; },
+    } as unknown as AssetStorage;
+    let receivedHierarchy: { nameEn: string; parentId: string | null }[] = [];
+    await processGeminiCatalogExtraction(job.id, { db, storage, maxPages: 10 }, async (_pdf, _pages, _prompt, _jobId, existingTags = []) => {
+      receivedHierarchy = existingTags.map((tag) => ({ nameEn: tag.nameEn, parentId: tag.parentId }));
+      return parseGeminiTagsOnlyResponse(
+        JSON.stringify({
+          tags: [{ en: "Beverage Cooler", fr: "Refroidisseur à boissons", parent: "Refrigeration & Cooling" }],
+        }),
+        "STOP",
+      );
+    }, "tags");
+
+    expect(receivedHierarchy).toEqual(expect.arrayContaining([
+      { nameEn: "Kitchen & Cooking", parentId: null },
+      { nameEn: "Refrigeration & Cooling", parentId: root.id },
+    ]));
+    const created = await db.tag.findFirstOrThrow({ where: { nameKey: "beverage cooler" } });
+    expect(created.nameFr).toBe("Refroidisseur à boissons");
+    expect(created.parentId).toBe(group.id);
+    expect(await db.catalogTag.findMany({ where: { catalogId } })).toMatchObject([{ tagId: created.id }]);
+  });
+
   it("keeps a catalog processed when the supplier analysis is rerun after categories", async () => {
     const catalogId = await uploadCatalog("Rerun");
     await runAnalysis(catalogId, "tags");

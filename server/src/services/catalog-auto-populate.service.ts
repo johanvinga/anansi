@@ -17,6 +17,7 @@ interface SupplierEvidence {
 interface AnalyzedTag {
   en: string;
   fr: string;
+  parent?: string | null;
 }
 
 interface AnalyzedSupplier {
@@ -201,14 +202,15 @@ async function autoApplySupplier(
 function collectTags(raw: unknown): AnalyzedTag[] {
   if (!Array.isArray(raw)) return [];
   return raw.flatMap((item): AnalyzedTag[] => {
-    const tag = item as { tag?: unknown; en?: unknown; fr?: unknown } | null;
+    const tag = item as { tag?: unknown; en?: unknown; fr?: unknown; parent?: unknown } | null;
     const en = typeof tag?.en === "string"
       ? clip(tag.en, 100)
       : typeof tag?.tag === "string"
         ? clip(tag.tag, 100)
         : null;
     if (!en) return [];
-    return [{ en, fr: (typeof tag?.fr === "string" ? clip(tag.fr, 100) : null) ?? en }];
+    const parent = typeof tag?.parent === "string" ? clip(tag.parent, 100) : null;
+    return [{ en, fr: (typeof tag?.fr === "string" ? clip(tag.fr, 100) : null) ?? en, parent }];
   });
 }
 
@@ -249,13 +251,20 @@ async function autoApplyTags(db: Database, job: CatalogExtractionJob): Promise<v
       let row = matchCatalogTagName(tag.en, tagRows);
       if (!row && tag.fr) row = matchCatalogTagName(tag.fr, tagRows);
       if (!row) {
-        row = await tx.tag.create({ data: { nameEn: tag.en, nameFr: tag.fr, nameKey: key } });
+        const parentRow = tag.parent ? matchCatalogTagName(tag.parent, tagRows) : null;
+        const parentId = parentRow && parentRow.isArchived !== true ? parentRow.id : null;
+        row = await tx.tag.create({ data: { nameEn: tag.en, nameFr: tag.fr, nameKey: key, parentId } });
+        tagRows.push(row);
         await recordAudit(tx, request, {
           action: AuditAction.CATEGORY_CREATE,
           outcome: "success",
           entityType: "Tag",
           entityId: row.id,
-          changes: diffFields({}, { "name.en": row.nameEn, "name.fr": row.nameFr }),
+          changes: diffFields({}, {
+            "name.en": row.nameEn,
+            "name.fr": row.nameFr,
+            ...(parentId ? { parentId } : {}),
+          }),
         });
       }
       const id = row.isArchived ? null : row.id;
