@@ -30,6 +30,7 @@ vi.mock("tesseract.js", () => ({
 
 import {
   createGeminiCatalogAnalyzer,
+  formatTagHierarchyForPrompt,
   parseGeminiCatalogResponse,
   parseGeminiTagsOnlyResponse,
   selectedPromptAPages,
@@ -350,6 +351,31 @@ describe("Gemini whole-catalog analysis", () => {
         { en: "Beverage Cooler", fr: "Refroidisseur à boissons", parent: "Refrigeration & Cooling", confidence: null, evidence: [] },
       ],
     });
+  });
+
+  it("omits large ungrouped tag lists and sends only category branch nodes at production scale", () => {
+    const flatTags = Array.from({ length: 250 }, (_, index) => ({
+      id: `flat-${index}`,
+      nameEn: `Tag ${index}`,
+      nameFr: `Étiquette ${index}`,
+      parentId: null,
+    }));
+    expect(formatTagHierarchyForPrompt(flatTags)).toBe("");
+
+    const groupedTags = [
+      { id: "root", nameEn: "Building Materials", nameFr: "Matériaux de construction", parentId: null },
+      { id: "branch", nameEn: "Wall Panels", nameFr: "Panneaux muraux", parentId: "root" },
+      ...Array.from({ length: 250 }, (_, index) => ({
+        id: `leaf-${index}`,
+        nameEn: `Leaf Panel ${index}`,
+        nameFr: `Panneau ${index}`,
+        parentId: "branch",
+      })),
+    ];
+    const formatted = formatTagHierarchyForPrompt(groupedTags);
+    expect(formatted).toContain("- Building Materials (fr: Matériaux de construction)");
+    expect(formatted).toContain("- Building Materials > Wall Panels (fr: Panneaux muraux)");
+    expect(formatted).not.toContain("Leaf Panel 0");
   });
 
   it("rejects malformed, oversized or incomplete tags-only responses", () => {
