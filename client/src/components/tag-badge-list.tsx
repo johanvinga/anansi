@@ -18,11 +18,14 @@ export function TagBadgeList({ tags, maxVisible = DEFAULT_MAX_VISIBLE_TAGS }: Ta
 
   return (
     <div className="flex flex-wrap gap-1">
-      {visible.map((tag) => (
-        <Badge key={tag.id} variant="secondary">
-          {localize(tag.name)}
-        </Badge>
-      ))}
+      {visible.map((tag) => {
+        const label = localize(tag.name);
+        return (
+          <Badge key={tag.id} variant="secondary" className="max-w-full" title={label}>
+            <span className="truncate">{label}</span>
+          </Badge>
+        );
+      })}
       {hidden.length > 0 ? (
         <Tooltip>
           <TooltipTrigger asChild>

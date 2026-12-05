@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { apiRequest, errorMessage } from "../../api/client";
 import { formatDateShort, formatSize } from "../../api/format";
 import { loadSettings } from "../../api/settings";
@@ -355,15 +356,20 @@ export function CatalogsPage() {
               <TableRow key={catalog.id}>
                 {isAdmin ? <TableCell className="hidden py-3.5 pl-5 md:table-cell"><BulkSelectItem item={{ id: catalog.id, label: catalog.name }} selection={bulk} /></TableCell> : null}
                 <TableCell className={isAdmin ? "py-3.5" : "py-3.5 pl-5"}>
-                  <div className="flex items-center gap-3">
+                  <div className="flex max-w-52 items-center gap-3 2xl:max-w-72">
                     <EntityMonogram name={catalog.name} seed={catalog.id} />
-                    <div className="min-w-0">
-                      <Link
-                        to={`/catalogs/${catalog.id}/workspace${listSearch}`}
-                        className="block truncate font-medium text-foreground hover:underline"
-                      >
-                        {catalog.name}
-                      </Link>
+                    <div className="min-w-0 flex-1">
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Link
+                            to={`/catalogs/${catalog.id}/workspace${listSearch}`}
+                            className="block truncate font-medium text-foreground hover:underline"
+                          >
+                            {catalog.name}
+                          </Link>
+                        </TooltipTrigger>
+                        <TooltipContent>{catalog.name}</TooltipContent>
+                      </Tooltip>
                       <span className="block truncate text-xs text-muted-foreground">
                         {[catalog.version, formatSize(catalog.sizeBytes)].filter(Boolean).join(" · ")}
                       </span>
@@ -372,19 +378,26 @@ export function CatalogsPage() {
                 </TableCell>
                 <TableCell className="hidden py-3.5 text-sm md:table-cell">
                   {catalog.supplierId && catalog.supplierName ? (
-                    <Link
-                      to={`/suppliers/${catalog.supplierId}`}
-                      state={{ returnTo: `/catalogs${listSearch}`, returnSource: "catalogs" }}
-                      className="text-foreground hover:underline"
-                    >
-                      {catalog.supplierName}
-                    </Link>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Link
+                          to={`/suppliers/${catalog.supplierId}`}
+                          state={{ returnTo: `/catalogs${listSearch}`, returnSource: "catalogs" }}
+                          className="block max-w-44 truncate text-foreground hover:underline 2xl:max-w-60"
+                        >
+                          {catalog.supplierName}
+                        </Link>
+                      </TooltipTrigger>
+                      <TooltipContent>{catalog.supplierName}</TooltipContent>
+                    </Tooltip>
                   ) : (
                     <span className="text-muted-foreground">{t("catalogs.unassigned")}</span>
                   )}
                 </TableCell>
                 <TableCell className="hidden py-3.5 md:table-cell">
-                  <TagBadgeList tags={catalog.tags} />
+                  <div className="max-w-48 2xl:max-w-64">
+                    <TagBadgeList tags={catalog.tags} maxVisible={3} />
+                  </div>
                 </TableCell>
                 {showAnalysisStatus ? <TableCell className="hidden py-3.5 md:table-cell">
                   <Badge variant={catalog.analysisStatus === "failed" ? "destructive" : "secondary"}>
