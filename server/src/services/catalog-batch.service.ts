@@ -330,6 +330,12 @@ export async function processBatchChunk(deps: CatalogBatchDeps, chunkId: string)
   if (!chunk || (chunk.status !== "pending" && chunk.status !== "preparing")) return;
   await deps.db.catalogBatchChunk.update({ where: { id: chunk.id }, data: { status: "preparing" } });
 
+  const existingTags = chunk.prompt === "tags"
+    ? await deps.db.tag.findMany({
+      where: { isArchived: false },
+      select: { id: true, nameEn: true, nameFr: true, parentId: true },
+    })
+    : [];
   const tempDir = await mkdtemp(path.join(tmpdir(), "catalog-batch-chunk-"));
   const jsonlPath = path.join(tempDir, "requests.jsonl");
   let prepared = 0;
@@ -356,7 +362,7 @@ export async function processBatchChunk(deps: CatalogBatchDeps, chunkId: string)
             contents: [{
               role: "user",
               parts: [
-                { text: promptWithTags("tags") },
+                { text: promptWithTags("tags", existingTags) },
                 { fileData: { fileUri: uploaded.uri, mimeType: "application/pdf" } },
               ],
             }],

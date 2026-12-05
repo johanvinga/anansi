@@ -32,6 +32,13 @@ interface MultiSelectProps {
   className?: string;
 }
 
+function normalizeForSearch(value: string): string {
+  return value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
 /** Multi-select built from shadcn's Popover and Command, with a search filter and removable chips. */
 export function MultiSelect({
   label,
@@ -52,8 +59,9 @@ export function MultiSelect({
   const selectedOptions = value
     .map((v) => options.find((option) => option.value === v))
     .filter((option): option is MultiSelectOption => Boolean(option));
-  const filtered = search
-    ? options.filter((option) => option.label.toLowerCase().includes(search.toLowerCase()))
+  const normalizedSearch = search ? normalizeForSearch(search) : "";
+  const filtered = normalizedSearch
+    ? options.filter((option) => normalizeForSearch(option.label).includes(normalizedSearch))
     : options;
 
   function toggle(optionValue: string) {

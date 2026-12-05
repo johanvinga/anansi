@@ -321,6 +321,37 @@ describe("Gemini whole-catalog analysis", () => {
     expect(Object.keys(schema.properties)).toEqual(["tags"]);
   });
 
+  it("includes the existing tag hierarchy in Prompt B and parses structured grouped tags", async () => {
+    mocks.generate.mockResolvedValue({
+      text: JSON.stringify({
+        tags: [
+          { en: "Refrigerator", fr: "Réfrigérateur", parent: "Refrigeration & Cooling" },
+          { en: "Beverage Cooler", fr: "Refroidisseur à boissons", parent: "Refrigeration & Cooling" },
+        ],
+      }),
+      candidates: [{ finishReason: "STOP" }],
+    });
+    const result = await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
+      Buffer.from("pdf"),
+      1,
+      "tags",
+      undefined,
+      [
+        { id: "root", nameEn: "Kitchen & Cooking", nameFr: "Cuisine et cuisson", parentId: null },
+        { id: "child", nameEn: "Refrigeration & Cooling", nameFr: "Réfrigération", parentId: "root" },
+      ],
+    );
+    expect(JSON.stringify(mocks.generate.mock.calls)).toContain("Kitchen & Cooking > Refrigeration & Cooling (fr: Réfrigération)");
+    expect(result).toEqual({
+      supplier: null,
+      products: [],
+      catalogTags: [
+        { en: "Refrigerator", fr: "Réfrigérateur", parent: "Refrigeration & Cooling", confidence: null, evidence: [] },
+        { en: "Beverage Cooler", fr: "Refroidisseur à boissons", parent: "Refrigeration & Cooling", confidence: null, evidence: [] },
+      ],
+    });
+  });
+
   it("rejects malformed, oversized or incomplete tags-only responses", () => {
     for (const response of ['{}', '{"tags":[""]}', '{"tags":[42]}', JSON.stringify({ tags: ["a".repeat(101)] })]) {
       expect(() => parseGeminiTagsOnlyResponse(response, "STOP")).toThrow(/invalid catalog response/);
