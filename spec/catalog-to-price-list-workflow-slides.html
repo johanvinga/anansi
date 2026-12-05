@@ -1,0 +1,1437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Catalog-to-Price-List Workflow — Specification Deck</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-muted: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --accent-border: #bfdbfe;
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --emerald-border: #a7f3d0;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --amber-border: #fde68a;
+      --rose: #e11d48;
+      --rose-soft: #fff1f2;
+      --rose-border: #fecdd3;
+      --violet: #7c3aed;
+      --violet-soft: #f5f3ff;
+      --violet-border: #ddd6fe;
+      --shadow: 0 20px 50px -20px rgba(15, 23, 42, 0.14);
+      --shadow-sm: 0 4px 12px -4px rgba(15, 23, 42, 0.08);
+      --radius: 16px;
+      --radius-sm: 10px;
+    }
+
+    [data-theme="dark"] {
+      --bg: #090d16;
+      --surface: #111827;
+      --surface-muted: #1e293b;
+      --border: #273449;
+      --text: #f8fafc;
+      --text-muted: #cbd5e1;
+      --text-subtle: #94a3b8;
+      --accent: #60a5fa;
+      --accent-soft: rgba(59, 130, 246, 0.14);
+      --accent-border: rgba(96, 165, 250, 0.35);
+      --emerald: #34d399;
+      --emerald-soft: rgba(16, 185, 129, 0.14);
+      --emerald-border: rgba(52, 211, 153, 0.35);
+      --amber: #fbbf24;
+      --amber-soft: rgba(245, 158, 11, 0.14);
+      --amber-border: rgba(251, 191, 36, 0.35);
+      --rose: #fb7185;
+      --rose-soft: rgba(244, 63, 94, 0.14);
+      --rose-border: rgba(251, 113, 133, 0.35);
+      --violet: #a78bfa;
+      --violet-soft: rgba(139, 92, 246, 0.16);
+      --violet-border: rgba(167, 139, 250, 0.35);
+      --shadow: 0 24px 60px -24px rgba(0, 0, 0, 0.65);
+      --shadow-sm: 0 4px 14px -4px rgba(0, 0, 0, 0.4);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, "Helvetica Neue", Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      overflow: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Top Chrome */
+    .topbar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+      z-index: 30;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 650;
+      font-size: 14px;
+      letter-spacing: -0.01em;
+    }
+
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 999px;
+      background: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-soft);
+    }
+
+    .brand-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      border: 1px solid var(--accent-border);
+    }
+
+    .topbar-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .icon-btn {
+      height: 34px;
+      padding: 0 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text-muted);
+      font-size: 12.5px;
+      font-weight: 550;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s, border-color 0.15s;
+    }
+
+    .icon-btn:hover {
+      background: var(--surface-muted);
+      color: var(--text);
+    }
+
+    .slide-counter {
+      font-size: 12.5px;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-subtle);
+      min-width: 58px;
+      text-align: center;
+      font-weight: 600;
+    }
+
+    /* Progress Bar */
+    .progress-track {
+      position: fixed;
+      top: 56px;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: var(--border);
+      z-index: 30;
+    }
+
+    .progress-fill {
+      height: 100%;
+      width: 10%;
+      background: linear-gradient(90deg, var(--accent), var(--violet));
+      transition: width 0.32s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Deck Stage */
+    .deck {
+      position: fixed;
+      top: 59px;
+      bottom: 60px;
+      left: 0;
+      right: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px 28px;
+    }
+
+    .slide {
+      position: absolute;
+      width: min(1160px, 100%);
+      max-height: 100%;
+      min-height: min(620px, 100%);
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      box-shadow: var(--shadow);
+      padding: 40px 48px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      overflow-y: auto;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(36px) scale(0.985);
+      transition: opacity 0.32s ease, transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0) scale(1);
+    }
+
+    .slide.prev {
+      opacity: 0;
+      transform: translateX(-36px) scale(0.985);
+    }
+
+    /* Bottom Navigation */
+    .bottombar {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 60px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      background: color-mix(in srgb, var(--surface) 88%, transparent);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--border);
+      z-index: 30;
+    }
+
+    .hint {
+      font-size: 12px;
+      color: var(--text-subtle);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    kbd {
+      font-family: inherit;
+      font-size: 11px;
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      color: var(--text-muted);
+    }
+
+    .dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      border: none;
+      background: var(--border);
+      cursor: pointer;
+      transition: width 0.22s ease, background 0.22s ease;
+    }
+
+    .dot.active {
+      width: 24px;
+      background: var(--accent);
+    }
+
+    .nav-btns {
+      display: flex;
+      gap: 8px;
+    }
+
+    .nav-btn {
+      height: 36px;
+      padding: 0 14px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+
+    .nav-btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .nav-btn:disabled {
+      opacity: 0.4;
+      cursor: not-allowed;
+    }
+
+    /* Typography & Layout Helpers */
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--accent);
+      margin-bottom: 10px;
+    }
+
+    h1 {
+      font-size: clamp(32px, 4vw, 48px);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+      margin-bottom: 14px;
+    }
+
+    h2 {
+      font-size: clamp(24px, 2.7vw, 32px);
+      line-height: 1.18;
+      letter-spacing: -0.025em;
+      font-weight: 750;
+      margin-bottom: 8px;
+    }
+
+    .subtitle {
+      font-size: 16px;
+      line-height: 1.55;
+      color: var(--text-muted);
+      max-width: 760px;
+    }
+
+    .slide-body {
+      margin: 22px 0;
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 18px;
+    }
+
+    .slide-footer {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-top: 14px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-subtle);
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .grid-4 {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .split-60-40 {
+      display: grid;
+      grid-template-columns: 1.35fr 1fr;
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    .card {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .card-white {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 18px 20px;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .card h3 {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .card p, .card li {
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+
+    .card ul {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 650;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-muted);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .pill.blue { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+    .pill.emerald { background: var(--emerald-soft); color: var(--emerald); border-color: var(--emerald-border); }
+    .pill.amber { background: var(--amber-soft); color: var(--amber); border-color: var(--amber-border); }
+    .pill.rose { background: var(--rose-soft); color: var(--rose); border-color: var(--rose-border); }
+    .pill.violet { background: var(--violet-soft); color: var(--violet); border-color: var(--violet-border); }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 8px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 13px;
+      font-weight: 800;
+      flex-shrink: 0;
+    }
+
+    .step-num.blue { background: var(--accent-soft); color: var(--accent); }
+    .step-num.emerald { background: var(--emerald-soft); color: var(--emerald); }
+    .step-num.amber { background: var(--amber-soft); color: var(--amber); }
+    .step-num.violet { background: var(--violet-soft); color: var(--violet); }
+
+    /* Hero Pipeline */
+    .pipeline {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr;
+      align-items: center;
+      gap: 10px;
+      margin-top: 10px;
+    }
+
+    .pipe-node {
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .pipe-arrow {
+      color: var(--text-subtle);
+      font-size: 18px;
+      font-weight: 700;
+      text-align: center;
+    }
+
+    /* Mock UI Chrome */
+    .mock-window {
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--surface);
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+    }
+
+    .mock-header {
+      background: var(--surface-muted);
+      border-bottom: 1px solid var(--border);
+      padding: 9px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 650;
+      color: var(--text-muted);
+    }
+
+    .mock-dots {
+      display: flex;
+      gap: 5px;
+    }
+
+    .mock-dots span {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: var(--border);
+    }
+
+    .mock-body {
+      padding: 14px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    /* Tables */
+    table.spec-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12.5px;
+    }
+
+    table.spec-table th, table.spec-table td {
+      text-align: left;
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    table.spec-table th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-subtle);
+      background: var(--surface-muted);
+    }
+
+    table.spec-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .mono {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+    }
+
+    .banner {
+      padding: 12px 15px;
+      border-radius: 12px;
+      border: 1px solid var(--emerald-border);
+      background: var(--emerald-soft);
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+    }
+
+    .banner-btn {
+      padding: 5px 11px;
+      border-radius: 7px;
+      background: var(--emerald);
+      color: #ffffff;
+      font-weight: 650;
+      font-size: 12px;
+      white-space: nowrap;
+    }
+
+    .callout {
+      padding: 13px 16px;
+      border-radius: 12px;
+      border: 1px solid var(--accent-border);
+      background: var(--accent-soft);
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--text);
+    }
+
+    .checklist {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+    }
+
+    .check-item {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: var(--surface-muted);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--text-muted);
+    }
+
+    .check-mark {
+      width: 20px;
+      height: 20px;
+      border-radius: 999px;
+      background: var(--emerald-soft);
+      color: var(--emerald);
+      border: 1px solid var(--emerald-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11px;
+      font-weight: 800;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    /* Overview Grid Modal */
+    .overview-overlay {
+      position: fixed;
+      inset: 0;
+      background: color-mix(in srgb, var(--bg) 94%, transparent);
+      backdrop-filter: blur(10px);
+      z-index: 50;
+      display: none;
+      flex-direction: column;
+      padding: 24px 32px;
+      overflow-y: auto;
+    }
+
+    .overview-overlay.open {
+      display: flex;
+    }
+
+    .overview-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 20px;
+    }
+
+    .overview-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+      gap: 14px;
+    }
+
+    .overview-card {
+      text-align: left;
+      padding: 16px;
+      border-radius: 14px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: border-color 0.15s, transform 0.15s;
+    }
+
+    .overview-card:hover {
+      border-color: var(--accent);
+      transform: translateY(-2px);
+    }
+
+    .overview-card.current {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 2px var(--accent-soft);
+    }
+
+    .overview-card span.num {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent);
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+
+    .overview-card strong {
+      font-size: 14.5px;
+      line-height: 1.3;
+    }
+
+    .overview-card small {
+      font-size: 12px;
+      color: var(--text-subtle);
+      line-height: 1.4;
+    }
+
+    /* Responsive */
+    @media (max-width: 900px) {
+      .slide { padding: 24px 22px; }
+      .grid-2, .grid-3, .grid-4, .split-60-40, .checklist { grid-template-columns: 1fr; }
+      .pipeline { grid-template-columns: 1fr; }
+      .pipe-arrow { transform: rotate(90deg); }
+      .hint { display: none; }
+    }
+
+    /* Print / PDF Export */
+    @media print {
+      html, body { overflow: visible; background: #fff; }
+      .topbar, .bottombar, .progress-track, .overview-overlay { display: none !important; }
+      .deck { position: static; display: block; padding: 0; }
+      .slide {
+        position: static;
+        opacity: 1 !important;
+        transform: none !important;
+        pointer-events: auto;
+        width: 100%;
+        min-height: auto;
+        box-shadow: none;
+        border: 1px solid #cbd5e1;
+        page-break-after: always;
+        margin-bottom: 24px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>Catalog-to-Price-List Workflow</span>
+      <span class="brand-badge">Proposal Spec</span>
+    </div>
+    <div class="topbar-controls">
+      <span class="slide-counter" id="slideCounter">1 / 10</span>
+      <button class="icon-btn" id="overviewBtn" title="Slide overview (O)">Overview</button>
+      <button class="icon-btn" id="themeBtn" title="Toggle light/dark theme (T)">Theme</button>
+      <button class="icon-btn" id="fullscreenBtn" title="Fullscreen (F)">Fullscreen</button>
+    </div>
+  </header>
+
+  <div class="progress-track">
+    <div class="progress-fill" id="progressFill"></div>
+  </div>
+
+  <main class="deck" id="deck">
+    <!-- SLIDE 1: TITLE -->
+    <section class="slide active" data-title="Catalog-to-Price-List Workflow" data-desc="End-to-end sourcing specification overview">
+      <div>
+        <div class="eyebrow">Specification Deck &middot; spec/catalog-to-price-list-workflow.md</div>
+        <h1>From PDF Catalog to<br />Verified Supplier Pricing</h1>
+        <p class="subtitle">
+          A practical, human-in-the-loop workflow that connects catalog discovery, supplier
+          price-list requests, Excel/CSV analysis, and a reusable Supplier SKU Price Book.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="pipeline">
+          <div class="pipe-node">
+            <span class="step-num blue">1</span>
+            <strong>Catalog Capture</strong>
+            <span style="font-size:12.5px;color:var(--text-muted)">AI page extraction, image crops &amp; unpriced quick-add</span>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-node">
+            <span class="step-num violet">2</span>
+            <strong>Price Request</strong>
+            <span style="font-size:12.5px;color:var(--text-muted)">EN/FR email &amp; WeChat drafts + request sheet</span>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-node">
+            <span class="step-num amber">3</span>
+            <strong>Sheet Analysis</strong>
+            <span style="font-size:12.5px;color:var(--text-muted)">Excel/CSV parsing, SKU match &amp; anomaly checks</span>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-node">
+            <span class="step-num emerald">4</span>
+            <strong>Update &amp; Price Book</strong>
+            <span style="font-size:12.5px;color:var(--text-muted)">Audited price updates + deferred SKU price store</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Status: Proposal for review &middot; SPEC.md remains source of truth</span>
+        <span>Built for Supplier &amp; Product Management App</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 2: THE PROBLEM & VISION -->
+    <section class="slide" data-title="Why This Workflow Matters" data-desc="Closing the gap between browsing catalogs and pricing products">
+      <div>
+        <div class="eyebrow">The Problem &amp; Goal</div>
+        <h2>Closing the Sourcing Loop for Buyers</h2>
+        <p class="subtitle">
+          Catalogs rarely contain final negotiated prices. Today, turning a PDF catalog into priced products requires slow, manual copy-pasting across PDFs, emails, and spreadsheets.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-2">
+          <div class="card">
+            <h3><span class="pill rose">Today's Friction</span></h3>
+            <ul>
+              <li>Products must be typed one-by-one from the catalog viewer and require cost/currency up front.</li>
+              <li>Buyers manually compile SKU tables and page references when emailing or messaging suppliers.</li>
+              <li>Supplier Excel/CSV replies come in inconsistent layouts with hundreds of SKUs not yet in the DB.</li>
+              <li>Updating prices means manual edits product-by-product, and unused spreadsheet prices get lost.</li>
+            </ul>
+          </div>
+          <div class="card">
+            <h3><span class="pill emerald">Target Experience</span></h3>
+            <ul>
+              <li>Extract products + cropped images from the exact PDF pages you are viewing—without needing prices yet.</li>
+              <li>Generate bilingual EN/FR price requests (plus an Excel/CSV template) in two clicks.</li>
+              <li>Drop in the supplier's Excel/CSV reply to auto-map columns, match SKUs, and preview price diffs.</li>
+              <li>Apply matched updates in one transaction and save unmatched SKUs into the <strong>Supplier Price Book</strong>.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 1 &middot; Goal &amp; End-to-End Workflow</span>
+        <span>4 connected stages + optional Phase 2 Mailbox API</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 3: ARCHITECTURAL PRINCIPLES -->
+    <section class="slide" data-title="Guiding Principles & Reuse" data-desc="Lean, audit-first design built on existing primitives">
+      <div>
+        <div class="eyebrow">Architecture &amp; Guardrails</div>
+        <h2>Built on Existing Primitives, Zero Bloat</h2>
+        <p class="subtitle">
+          Instead of inventing a heavy procurement suite, the spec extends the app's existing models, queues, and strict audit/security standards.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-3">
+          <div class="card">
+            <span class="pill blue" style="width:fit-content">Human-in-the-Loop</span>
+            <h3>Review Before Mutating</h3>
+            <p>AI page extraction and spreadsheet parsing produce untrusted suggestions. Admins always review and confirm before products or prices change.</p>
+          </div>
+          <div class="card">
+            <span class="pill emerald" style="width:fit-content">Audit-First &amp; Lean</span>
+            <h3>No Heavy RFQ Ledger</h3>
+            <p>Product updates mutate <span class="mono">cost</span>, <span class="mono">currency</span>, and <span class="mono">minQuantity</span> directly with transactional <span class="mono">AuditLog</span> before/after diffs and source file IDs.</p>
+          </div>
+          <div class="card">
+            <span class="pill violet" style="width:fit-content">Reuses Current Stack</span>
+            <h3>Minimal New Footprint</h3>
+            <p>Leverages nullable pricing on <span class="mono">Product</span>, <span class="mono">SupplierContact</span>, <span class="mono">SupplierAsset</span>, <span class="mono">pdfjs-dist</span>, <span class="mono">@napi-rs/canvas</span>, BullMQ, and the 8 req/min Gemini limiter.</p>
+          </div>
+        </div>
+        <div class="callout">
+          <strong>Role &amp; Security Alignment:</strong> Only <span class="mono">admin</span> users can extract, draft price requests, upload/apply price lists, or edit the Price Book. <span class="mono">standard</span> users retain read-only access. All files stay in private storage behind authenticated <span class="mono">/api/v1</span> routes.
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 2 &middot; Guiding Principles</span>
+        <span>Consistent with SPEC.md &amp; catalog-product-images.md</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 4: STAGE 1 -->
+    <section class="slide" data-title="Stage 1: Catalog Capture & Images" data-desc="On-demand page-range AI extraction and unpriced quick-add">
+      <div>
+        <div class="eyebrow">Stage 1 &middot; FR-CXP-01 to FR-CXP-10</div>
+        <h2>Select &amp; Capture Products Inside a Catalog</h2>
+        <p class="subtitle">
+          Extract only the pages you care about (up to 5 pages per request)—fast, cheap, and paired with cropped product images and unpriced quick-add.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="split-60-40">
+          <div class="mock-window">
+            <div class="mock-header">
+              <div class="mock-dots"><span></span><span></span><span></span></div>
+              <span>CatalogWorkspace &mdash; Spring_2026_Hardware.pdf</span>
+              <span class="pill blue">Pages 14&ndash;16</span>
+            </div>
+            <div class="mock-body">
+              <table class="spec-table">
+                <thead>
+                  <tr>
+                    <th>Pick</th>
+                    <th>Image</th>
+                    <th>SKU &amp; Product</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>&#9745;</td>
+                    <td><span class="pill">Crop p.14</span></td>
+                    <td><strong class="mono">HW-4012</strong><br /><span style="color:var(--text-subtle)">Brushed Brass Pull 160mm</span></td>
+                    <td><span class="pill amber">Price pending</span></td>
+                  </tr>
+                  <tr>
+                    <td>&#9745;</td>
+                    <td><span class="pill">Crop p.15</span></td>
+                    <td><strong class="mono">HW-4018</strong><br /><span style="color:var(--text-subtle)">Matte Black Hinge 110&deg;</span></td>
+                    <td><span class="pill emerald">Price Book: $2.40</span></td>
+                  </tr>
+                  <tr>
+                    <td>&#9744;</td>
+                    <td><span class="pill">None</span></td>
+                    <td><strong class="mono">HW-4020</strong><br /><span style="color:var(--text-subtle)">Soft-Close Slide 450mm</span></td>
+                    <td><span class="pill">Already exists</span></td>
+                  </tr>
+                </tbody>
+              </table>
+              <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px;">
+                <span class="pill">Create Selected (2)</span>
+                <span class="pill blue">Create &amp; Request Prices &rarr;</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Key Capabilities</h3>
+            <ul>
+              <li><strong>Bounded Page AI:</strong> Renders only selected 1-based pages and sends images through the existing Gemini rate limiter.</li>
+              <li><strong>Safe Image Cropping:</strong> Private job-scoped candidates (JPEG/PNG/WebP, &le;5 MiB, pixel cap). Image failures warn gracefully without losing product data.</li>
+              <li><strong>Unpriced Allowed:</strong> Relaxes <span class="mono">FR-PRD-02</span> in Catalog Workspace so <span class="mono">cost</span>, <span class="mono">currency</span>, and <span class="mono">minQuantity</span> can wait for the quote.</li>
+              <li><strong>Price Book Lookup:</strong> Automatically flags if the supplier's Price Book already has a price for an extracted SKU.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 3 &middot; Catalog Workspace Capture</span>
+        <span>Requires a confirmed supplier before creating products (FR-CLG-13)</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 5: STAGE 2 -->
+    <section class="slide" data-title="Stage 2: Supplier Price Requests" data-desc="Bilingual email/WeChat composer and downloadable request sheet">
+      <div>
+        <div class="eyebrow">Stage 2 &middot; FR-MSG-01 to FR-MSG-08</div>
+        <h2>Draft Supplier Price-List Requests in Seconds</h2>
+        <p class="subtitle">
+          Turn selected or unpriced products into clear, localized outreach—and attach a structured spreadsheet so supplier replies import cleanly.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="split-60-40">
+          <div class="mock-window">
+            <div class="mock-header">
+              <span>Request Price List &mdash; Apex Hardware Co.</span>
+              <div style="display:flex;gap:6px">
+                <span class="pill blue">EN + FR</span>
+                <span class="pill">Professional</span>
+              </div>
+            </div>
+            <div class="mock-body" style="font-size:12.5px;line-height:1.5;color:var(--text-muted)">
+              <div><strong>To:</strong> Mei Lin &lt;sales@apexhardware.example&gt; <span class="pill emerald" style="margin-left:6px">WeChat: apex_mei</span></div>
+              <div><strong>Subject:</strong> Price List Request &mdash; Spring 2026 Hardware Catalog (2 items)</div>
+              <div style="padding:10px 12px;border-radius:10px;background:var(--surface-muted);border:1px solid var(--border)">
+                Hello Mei,<br />
+                Could you please share unit pricing, currency, MOQ, and lead time (FOB) for the following items from your <em>Spring 2026 Catalog</em>?<br />
+                &bull; <span class="mono">HW-4012</span> &mdash; Brushed Brass Pull 160mm (p. 14)<br />
+                &bull; <span class="mono">HW-4018</span> &mdash; Matte Black Hinge 110&deg; (p. 15)<br />
+                For convenience, you may fill in the attached spreadsheet.
+              </div>
+              <div style="display:flex;flex-wrap:wrap;gap:6px;padding-top:2px">
+                <span class="pill blue">Copy for Email / WeChat</span>
+                <span class="pill">Open mailto:</span>
+                <span class="pill">Download .eml</span>
+                <span class="pill emerald">Download Request Sheet (.xlsx)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Designed for Real Sourcing</h3>
+            <ul>
+              <li><strong>Zero-Latency Templates:</strong> Deterministic EN, FR, or bilingual drafts work without waiting on AI quota.</li>
+              <li><strong>Optional Gemini Polish:</strong> Refine tone or translate (e.g., Simplified Chinese) while keeping every SKU &amp; page number verbatim.</li>
+              <li><strong>Inquiry Checkboxes:</strong> Toggle MOQ, lead time, Incoterms (FOB/EXW), preferred currency, volume tiers, and quote validity.</li>
+              <li><strong>Pre-filled Request Sheet:</strong> Exports <span class="mono">.xlsx</span>/<span class="mono">.csv</span> with SKUs + empty <span class="mono">Unit Price</span>, <span class="mono">Currency</span>, and <span class="mono">MOQ</span> columns—making Stage 3 near-100% deterministic.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 4 &middot; Supplier Communication Assistant</span>
+        <span>Zero SMTP required for MVP &middot; Draft generation audited</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 6: STAGE 3 -->
+    <section class="slide" data-title="Stage 3: Excel & CSV Analysis" data-desc="Parsing, column mapping, validation, and SKU matching">
+      <div>
+        <div class="eyebrow">Stage 3 &middot; FR-PRC-01 to FR-PRC-10</div>
+        <h2>Analyze Messy Supplier Spreadsheets Safely</h2>
+        <p class="subtitle">
+          Supplier price lists come with banner rows, multiple tabs, mixed decimal formats, and tiered pricing. The parser normalizes everything before you review.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-3">
+          <div class="card">
+            <span class="step-num blue">1</span>
+            <h3>Upload &amp; Preserve</h3>
+            <p>Accepts <span class="mono">.csv</span>, <span class="mono">.xlsx</span>, and <span class="mono">.xls</span> (&le;25 MiB). Saved privately as a <span class="mono">SupplierAsset</span> so the original quote is always auditable and downloadable.</p>
+          </div>
+          <div class="card">
+            <span class="step-num violet">2</span>
+            <h3>Smart Layout Mapping</h3>
+            <p>Detects sheets and header rows (skipping logos/titles). Heuristic EN/FR/CN header matching runs first, with optional AI sample detection and manual override + sheet-level default currency.</p>
+          </div>
+          <div class="card">
+            <span class="step-num amber">3</span>
+            <h3>Normalize &amp; Match</h3>
+            <p>Parses <span class="mono">,</span>/<span class="mono">.</span> decimals and inline symbols (<span class="mono">$</span>, <span class="mono">&euro;</span>, <span class="mono">RMB</span>). Matches SKUs via exact <span class="mono">skuKey</span> or normalized fuzzy match (<span class="mono">AB-0100</span> &harr; <span class="mono">AB100</span>).</p>
+          </div>
+        </div>
+
+        <div class="card-white">
+          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-subtle);margin-bottom:10px">Built-in Edge Case &amp; Security Protections</div>
+          <div class="checklist">
+            <div class="check-item"><span class="check-mark">&#10003;</span><span><strong>Duplicate SKU Tiers:</strong> Flags volume-break rows so admins choose which tier applies.</span></div>
+            <div class="check-item"><span class="check-mark">&#10003;</span><span><strong>Anomaly Alerts:</strong> Highlights currency changes and &gt;50% price jumps before apply.</span></div>
+            <div class="check-item"><span class="check-mark">&#10003;</span><span><strong>Resource Caps:</strong> Bounds max rows (10k), columns (100), and <span class="mono">.xlsx</span> zip expansion.</span></div>
+            <div class="check-item"><span class="check-mark">&#10003;</span><span><strong>Formula Safety:</strong> Reads evaluated values only; sanitizes exported CSV cells against formula injection.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 5 &middot; Price List Analysis</span>
+        <span>Deterministic parsing first &middot; Optional Gemini layout assist</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 7: STAGE 4 REVIEW -->
+    <section class="slide" data-title="Stage 4: Side-by-Side Diff & Apply" data-desc="Review matched updates, resolve conflicts, and apply transactionally">
+      <div>
+        <div class="eyebrow">Stage 4 &middot; FR-PRC-11 to FR-PRC-14</div>
+        <h2>Review Every Price Change Before Applying</h2>
+        <p class="subtitle">
+          Rows are grouped into <strong>Matched</strong>, <strong>Needs Review / Conflicts</strong>, and <strong>Unmatched SKUs</strong>—then committed in a single audited database transaction.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="mock-window">
+          <div class="mock-header">
+            <span>Price Import Preview &mdash; Apex_PriceList_Q4.xlsx</span>
+            <div style="display:flex;gap:6px">
+              <span class="pill emerald">Matched (12)</span>
+              <span class="pill amber">Needs Review (2)</span>
+              <span class="pill blue">Unmatched (485)</span>
+            </div>
+          </div>
+          <div class="mock-body">
+            <table class="spec-table">
+              <thead>
+                <tr>
+                  <th>Apply</th>
+                  <th>SKU / Product</th>
+                  <th>Current</th>
+                  <th>New Price</th>
+                  <th>Status / Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>&#9745;</td>
+                  <td><strong class="mono">HW-4012</strong> &middot; Brushed Brass Pull</td>
+                  <td style="color:var(--text-subtle)"><em>Price pending</em></td>
+                  <td><strong>$3.85 USD</strong> &middot; MOQ 200</td>
+                  <td><span class="pill emerald">Exact match</span></td>
+                </tr>
+                <tr>
+                  <td>&#9745;</td>
+                  <td><strong class="mono">HW-3100</strong> &middot; Cabinet Knob</td>
+                  <td>$1.20 USD</td>
+                  <td><strong>$2.10 USD</strong> (+75%)</td>
+                  <td><span class="pill amber">&gt;50% delta warning</span></td>
+                </tr>
+                <tr>
+                  <td>&#9744;</td>
+                  <td><strong class="mono">HW-4018A</strong> &rarr; <span class="mono">HW-4018</span>?</td>
+                  <td>$2.40 USD</td>
+                  <td><strong>$2.35 USD</strong></td>
+                  <td><span class="pill amber">Fuzzy match &mdash; confirm</span></td>
+                </tr>
+                <tr>
+                  <td>&#9745;</td>
+                  <td><strong class="mono">HW-9901</strong> &middot; <em>Not in products</em></td>
+                  <td style="color:var(--text-subtle)">&mdash;</td>
+                  <td><strong>$6.50 USD</strong> &middot; MOQ 50</td>
+                  <td><span class="pill blue">Save to Price Book</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+        <div class="callout">
+          <strong>Transactional &amp; Traceable:</strong> Bulk toggles let you select <em>"All exact matches"</em> or <em>"Only unpriced products"</em>. Applying updates products + Price Book in one transaction and records before/after diffs with <span class="mono">sourceAssetId</span> in <span class="mono">AuditLog</span>.
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 6.1 &middot; Side-by-Side Review &amp; Apply</span>
+        <span>Single Prisma transaction &middot; Full before/after audit trail</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 8: SUPPLIER SKU PRICE BOOK -->
+    <section class="slide" data-title="Supplier SKU Price Book" data-desc="Store unmatched SKU prices for 1-click association later">
+      <div>
+        <div class="eyebrow">Key Differentiator &middot; FR-SPB-01 to FR-SPB-05</div>
+        <h2>Never Lose Unmatched Supplier Prices Again</h2>
+        <p class="subtitle">
+          When a supplier sends a 500-row price list and you only track 15 products today, the remaining 485 SKUs are stored in the <strong>Supplier SKU Price Book</strong>—cleanly separated from live products.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-2">
+          <div class="card">
+            <h3><span class="pill blue">SupplierSkuPrice</span> Table</h3>
+            <ul>
+              <li>Unique per <span class="mono">(supplierId, skuKey)</span>—always keeps the latest known price.</li>
+              <li>Stores <span class="mono">supplierSku</span>, optional <span class="mono">productName</span>, <span class="mono">cost</span>, <span class="mono">currency</span>, <span class="mono">minQuantity</span>, <span class="mono">notes</span>, and <span class="mono">sourceAssetId</span>.</li>
+              <li>Viewable &amp; searchable in a dedicated <strong>Price Book</strong> tab on Supplier Detail (admin edit/delete; standard read-only).</li>
+              <li>Survives asset deletion (<span class="mono">sourceAssetId</span> &rarr; null, filename preserved).</li>
+            </ul>
+          </div>
+
+          <div class="card">
+            <h3>How Products Associate Later</h3>
+            <ul>
+              <li><strong>During Product Creation:</strong> Typing or extracting a SKU triggers <span class="mono">GET /suppliers/:id/sku-prices/lookup?sku=...</span>.</li>
+              <li><strong>Optional 1-Click Apply:</strong> Shows a non-blocking suggestion banner—never silently overwrites user input.</li>
+              <li><strong>Bulk Catch-Up:</strong> A <em>"Match unpriced products from Price Book"</em> button on the supplier page prices any existing unpriced items in one step.</li>
+            </ul>
+            <div class="banner" style="margin-top:6px">
+              <div>
+                <strong>Stored price found for <span class="mono">HW-9901</span>:</strong><br />
+                <span style="font-size:12px;color:var(--text-muted)">6.50 USD (MOQ 50) &middot; from Apex_PriceList_Q4.xlsx</span>
+              </div>
+              <span class="banner-btn">Apply price</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 6.2 &amp; Section 8 &middot; Supplier SKU Price Book</span>
+        <span>Keeps the Product catalog clean while capturing 100% of supplier quote data</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 9: PHASE 2 MAILBOX API -->
+    <section class="slide" data-title="Phase 2: Mailbox API Ingestion" data-desc="Automated email attachment parsing with strict safety guardrails">
+      <div>
+        <div class="eyebrow">Phase 2 &middot; FR-MBX-01 to FR-MBX-07</div>
+        <h2>Automated Price-List Ingestion via Mailbox API</h2>
+        <p class="subtitle">
+          Connect a shared sourcing inbox (Microsoft Graph or Gmail API) to automatically detect price-list attachments from known supplier contacts and feed them into the exact same Stage 3 parser.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="pipeline" style="margin-top:0">
+          <div class="pipe-node">
+            <span class="step-num blue">1</span>
+            <strong>Mailbox Worker</strong>
+            <span style="font-size:12px;color:var(--text-muted)">BullMQ polls Graph / Gmail API idempotently</span>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-node">
+            <span class="step-num violet">2</span>
+            <strong>Contact Match</strong>
+            <span style="font-size:12px;color:var(--text-muted)">Matches <span class="mono">From</span> vs <span class="mono">SupplierContact.email</span></span>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-node">
+            <span class="step-num amber">3</span>
+            <strong>Parse Sheet</strong>
+            <span style="font-size:12px;color:var(--text-muted)">Saves <span class="mono">SupplierAsset</span> &amp; runs Stage 3 engine</span>
+          </div>
+          <div class="pipe-arrow">&rarr;</div>
+          <div class="pipe-node">
+            <span class="step-num emerald">4</span>
+            <strong>Stage or Guarded Apply</strong>
+            <span style="font-size:12px;color:var(--text-muted)">Inbox review queue (default) or opt-in auto-apply</span>
+          </div>
+        </div>
+
+        <div class="card-white">
+          <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-subtle);margin-bottom:10px">6 Mandatory Guardrails for Optional Auto-Apply (Off by Default)</div>
+          <div class="checklist">
+            <div class="check-item"><span class="check-mark">1</span><span>Email passes SPF / DKIM / DMARC verification headers.</span></div>
+            <div class="check-item"><span class="check-mark">2</span><span>Sender matches a unique <span class="mono">SupplierContact.email</span> (no ambiguity).</span></div>
+            <div class="check-item"><span class="check-mark">3</span><span>Exact <span class="mono">skuKey</span> match only (fuzzy matches stay in review).</span></div>
+            <div class="check-item"><span class="check-mark">4</span><span>No duplicate SKU rows / ambiguous volume tiers in the sheet.</span></div>
+            <div class="check-item"><span class="check-mark">5</span><span>Currency is valid ISO 4217 and matches existing currency (or unpriced).</span></div>
+            <div class="check-item"><span class="check-mark">6</span><span>Price delta stays within threshold (e.g. &plusmn;30%); audited as system actor.</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Section 7 &middot; Mailbox API Automation</span>
+        <span>Unknown senders &amp; failed guardrails route safely to Admin Review Inbox</span>
+      </div>
+    </section>
+
+    <!-- SLIDE 10: ROADMAP & NEXT STEPS -->
+    <section class="slide" data-title="Phased Rollout & Next Steps" data-desc="Incremental delivery milestones and dependencies to confirm">
+      <div>
+        <div class="eyebrow">Execution Plan &middot; Sections 10 &amp; 11</div>
+        <h2>Incremental Rollout: Value at Every Milestone</h2>
+        <p class="subtitle">
+          Each phase ships independently and delivers immediate time savings without waiting for the entire pipeline to finish.
+        </p>
+      </div>
+
+      <div class="slide-body">
+        <div class="grid-2">
+          <div class="card">
+            <h3><span class="pill blue">Phase 1A</span> Foundation &amp; Price Book</h3>
+            <p>Allow unpriced product creation in <span class="mono">CatalogWorkspace</span> + <span class="mono">SupplierSkuPrice</span> schema, tab, and 1-click lookup during creation.</p>
+          </div>
+          <div class="card">
+            <h3><span class="pill emerald">Phase 1B</span> Excel / CSV Price List Import</h3>
+            <p>Upload &rarr; sheet/column mapping &rarr; SKU matching &amp; diff preview &rarr; transactional product updates + Price Book upsert.</p>
+          </div>
+          <div class="card">
+            <h3><span class="pill violet">Phase 1C</span> Email &amp; Request Sheet Assistant</h3>
+            <p>EN/FR price request composer, copy for email/WeChat, <span class="mono">.eml</span> draft, downloadable <span class="mono">.xlsx</span>/<span class="mono">.csv</span> request template, optional Gemini polish.</p>
+          </div>
+          <div class="card">
+            <h3><span class="pill amber">Phase 1D</span> Catalog Page AI + Images</h3>
+            <p>On-demand page-range Gemini extraction + candidate image cropping + bulk creation &amp; direct jump to Price Request Composer.</p>
+          </div>
+        </div>
+
+        <div class="callout" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px">
+          <div>
+            <strong>Phase 2 (Mailbox API)</strong> plugs directly into Phase 1B's parser once proven in production.
+            <br /><span style="font-size:12.5px;color:var(--text-muted)">Dependencies to approve: <span class="mono">exceljs</span> + <span class="mono">csv-parse</span> (Phase 1B/1C) &middot; Microsoft Graph or Gmail API (Phase 2).</span>
+          </div>
+          <span class="pill blue">Ready for Review</span>
+        </div>
+      </div>
+
+      <div class="slide-footer">
+        <span>Full Spec: spec/catalog-to-price-list-workflow.md</span>
+        <span>Press O for Overview &middot; Print to save as PDF</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bottombar">
+    <div class="hint">
+      <span><kbd>&larr;</kbd> <kbd>&rarr;</kbd> Navigate</span>
+      <span><kbd>O</kbd> Overview</span>
+      <span><kbd>T</kbd> Theme</span>
+      <span><kbd>F</kbd> Fullscreen</span>
+    </div>
+    <div class="dots" id="dots"></div>
+    <div class="nav-btns">
+      <button class="nav-btn" id="prevBtn">&larr; Previous</button>
+      <button class="nav-btn primary" id="nextBtn">Next &rarr;</button>
+    </div>
+  </footer>
+
+  <!-- Overview Overlay -->
+  <div class="overview-overlay" id="overview">
+    <div class="overview-head">
+      <div>
+        <h2 style="margin-bottom:2px">Slide Overview</h2>
+        <p style="font-size:13px;color:var(--text-subtle)">Click any slide to jump directly to it (or press Esc)</p>
+      </div>
+      <button class="icon-btn" id="closeOverviewBtn">Close</button>
+    </div>
+    <div class="overview-grid" id="overviewGrid"></div>
+  </div>
+
+  <script>
+    const slides = Array.from(document.querySelectorAll(".slide"));
+    const counter = document.getElementById("slideCounter");
+    const progressFill = document.getElementById("progressFill");
+    const dotsContainer = document.getElementById("dots");
+    const prevBtn = document.getElementById("prevBtn");
+    const nextBtn = document.getElementById("nextBtn");
+    const overview = document.getElementById("overview");
+    const overviewGrid = document.getElementById("overviewGrid");
+    const overviewBtn = document.getElementById("overviewBtn");
+    const closeOverviewBtn = document.getElementById("closeOverviewBtn");
+    const themeBtn = document.getElementById("themeBtn");
+    const fullscreenBtn = document.getElementById("fullscreenBtn");
+
+    let current = 0;
+
+    function buildControls() {
+      slides.forEach((slide, i) => {
+        const dot = document.createElement("button");
+        dot.className = "dot";
+        dot.title = `${i + 1}. ${slide.dataset.title || ""}`;
+        dot.setAttribute("aria-label", `Go to slide ${i + 1}`);
+        dot.addEventListener("click", () => goTo(i));
+        dotsContainer.appendChild(dot);
+
+        const card = document.createElement("button");
+        card.className = "overview-card";
+        card.innerHTML = `
+          <span class="num">Slide ${i + 1}</span>
+          <strong>${slide.dataset.title || ""}</strong>
+          <small>${slide.dataset.desc || ""}</small>
+        `;
+        card.addEventListener("click", () => {
+          goTo(i);
+          toggleOverview(false);
+        });
+        overviewGrid.appendChild(card);
+      });
+    }
+
+    function goTo(index) {
+      const nextIndex = Math.max(0, Math.min(slides.length - 1, index));
+      current = nextIndex;
+      slides.forEach((s, i) => {
+        s.classList.remove("active", "prev");
+        if (i === current) s.classList.add("active");
+        else if (i < current) s.classList.add("prev");
+      });
+      Array.from(dotsContainer.children).forEach((d, i) => {
+        d.classList.toggle("active", i === current);
+      });
+      Array.from(overviewGrid.children).forEach((c, i) => {
+        c.classList.toggle("current", i === current);
+      });
+      counter.textContent = `${current + 1} / ${slides.length}`;
+      progressFill.style.width = `${((current + 1) / slides.length) * 100}%`;
+      prevBtn.disabled = current === 0;
+      nextBtn.disabled = current === slides.length - 1;
+      history.replaceState(null, "", `#slide-${current + 1}`);
+    }
+
+    function toggleOverview(force) {
+      const open = typeof force === "boolean" ? force : !overview.classList.contains("open");
+      overview.classList.toggle("open", open);
+    }
+
+    function toggleTheme() {
+      const isDark = document.documentElement.getAttribute("data-theme") === "dark";
+      document.documentElement.setAttribute("data-theme", isDark ? "light" : "dark");
+    }
+
+    function toggleFullscreen() {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    }
+
+    prevBtn.addEventListener("click", () => goTo(current - 1));
+    nextBtn.addEventListener("click", () => goTo(current + 1));
+    overviewBtn.addEventListener("click", () => toggleOverview());
+    closeOverviewBtn.addEventListener("click", () => toggleOverview(false));
+    themeBtn.addEventListener("click", toggleTheme);
+    fullscreenBtn.addEventListener("click", toggleFullscreen);
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && overview.classList.contains("open")) {
+        toggleOverview(false);
+        return;
+      }
+      if (overview.classList.contains("open")) return;
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+        e.preventDefault();
+        goTo(current + 1);
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        e.preventDefault();
+        goTo(current - 1);
+      } else if (e.key === "Home") {
+        goTo(0);
+      } else if (e.key === "End") {
+        goTo(slides.length - 1);
+      } else if (e.key === "o" || e.key === "O") {
+        toggleOverview();
+      } else if (e.key === "t" || e.key === "T") {
+        toggleTheme();
+      } else if (e.key === "f" || e.key === "F") {
+        toggleFullscreen();
+      }
+    });
+
+    // Touch swipe support
+    let touchStartX = null;
+    document.addEventListener("touchstart", (e) => {
+      touchStartX = e.changedTouches[0].clientX;
+    }, { passive: true });
+    document.addEventListener("touchend", (e) => {
+      if (touchStartX === null) return;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      touchStartX = null;
+      if (Math.abs(dx) > 50) {
+        if (dx < 0) goTo(current + 1);
+        else goTo(current - 1);
+      }
+    }, { passive: true });
+
+    buildControls();
+    function syncFromHash() {
+      const match = location.hash.match(/^#slide-(\d+)$/);
+      if (match) goTo(parseInt(match[1], 10) - 1);
+    }
+    window.addEventListener("hashchange", syncFromHash);
+    const match = location.hash.match(/^#slide-(\d+)$/);
+    goTo(match ? parseInt(match[1], 10) - 1 : 0);
+  </script>
+</body>
+</html>
