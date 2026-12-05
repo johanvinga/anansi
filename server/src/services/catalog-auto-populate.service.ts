@@ -8,6 +8,7 @@ import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "
 import type { CatalogExtractionQueue } from "./catalog-extraction.queue.js";
 import { startCatalogExtraction, type CatalogDeps, type ExtractionDeps } from "./catalog.service.js";
 import { matchCatalogTagName, type CatalogTagDictionaryRow } from "./catalog-tag-matching.js";
+import { UNCATEGORIZED_PARENT_KEY } from "./catalog-gemini-extraction.js";
 import { syncSupplierTags } from "./tag.service.js";
 
 interface SupplierEvidence {
@@ -241,10 +242,13 @@ async function autoApplyTags(db: Database, job: CatalogExtractionJob): Promise<v
 
     // Archived tags were retired on purpose, so analysis results never reattach them.
     const tagIdByKey = new Map<string, string | null>();
-    const tagRows: CatalogTagDictionaryRow[] = await tx.tag.findMany({
+    const tagRows: (CatalogTagDictionaryRow & { parentId: string | null })[] = await tx.tag.findMany({
       where: { isArchived: false },
-      select: { id: true, nameEn: true, nameFr: true, nameKey: true, isArchived: true },
+      select: { id: true, nameEn: true, nameFr: true, nameKey: true, parentId: true, isArchived: true },
     });
+    const fallbackParentId = tagRows.find(
+      (candidate) => candidate.parentId === null && candidate.nameKey === UNCATEGORIZED_PARENT_KEY,
+    )?.id ?? null;
     const resolveTag = async (tag: AnalyzedTag): Promise<string | null> => {
       const key = nameKeyOf(tag.en);
       if (tagIdByKey.has(key)) return tagIdByKey.get(key)!;
@@ -252,17 +256,18 @@ async function autoApplyTags(db: Database, job: CatalogExtractionJob): Promise<v
       if (!row && tag.fr) row = matchCatalogTagName(tag.fr, tagRows);
       if (!row) {
         const parentRow = tag.parent ? matchCatalogTagName(tag.parent, tagRows) : null;
-        const parentId = parentRow && parentRow.isArchived !== true ? parentRow.id : null;
-        row = await tx.tag.create({ data: { nameEn: tag.en, nameFr: tag.fr, nameKey: key, parentId } });
-        tagRows.push(row);
+        const parentId = parentRow && parentRow.isArchived !== true ? parentRow.id : fallbackParentId;
+        const created = await tx.tag.create({ data: { nameEn: tag.en, nameFr: tag.fr, nameKey: key, parentId } });
+        row = created;
+        tagRows.push(created);
         await recordAudit(tx, request, {
           action: AuditAction.CATEGORY_CREATE,
           outcome: "success",
           entityType: "Tag",
-          entityId: row.id,
+          entityId: created.id,
           changes: diffFields({}, {
-            "name.en": row.nameEn,
-            "name.fr": row.nameFr,
+            "name.en": created.nameEn,
+            "name.fr": created.nameFr,
             ...(parentId ? { parentId } : {}),
           }),
         });

@@ -365,6 +365,8 @@ describe("Gemini whole-catalog analysis", () => {
     const groupedTags = [
       { id: "root", nameEn: "Building Materials", nameFr: "Matériaux de construction", parentId: null },
       { id: "branch", nameEn: "Wall Panels", nameFr: "Panneaux muraux", parentId: "root" },
+      { id: "general", nameEn: "General & Uncategorized", nameFr: "Général et non catégorisé", parentId: null },
+      { id: "general-child", nameEn: "Misc Item", nameFr: "Divers", parentId: "general" },
       ...Array.from({ length: 250 }, (_, index) => ({
         id: `leaf-${index}`,
         nameEn: `Leaf Panel ${index}`,
@@ -375,6 +377,8 @@ describe("Gemini whole-catalog analysis", () => {
     const formatted = formatTagHierarchyForPrompt(groupedTags);
     expect(formatted).toContain("- Building Materials (fr: Matériaux de construction)");
     expect(formatted).toContain("- Building Materials > Wall Panels (fr: Panneaux muraux)");
+    expect(formatted).not.toContain("General & Uncategorized");
+    expect(formatted).not.toContain("Misc Item");
     expect(formatted).not.toContain("Leaf Panel 0");
   });
 

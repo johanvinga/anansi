@@ -176,6 +176,9 @@ describe("catalog analysis status and recent views", () => {
     const group = await db.tag.create({
       data: { nameEn: "Refrigeration & Cooling", nameFr: "Réfrigération", nameKey: "refrigeration & cooling", parentId: root.id },
     });
+    const general = await db.tag.create({
+      data: { nameEn: "General & Uncategorized", nameFr: "Général et non catégorisé", nameKey: "general & uncategorized" },
+    });
     const catalogId = await uploadCatalog("Grouped tags");
     const job = await db.catalogExtractionJob.create({ data: { catalogId, prompt: "tags" } });
     const storage = {
@@ -186,7 +189,10 @@ describe("catalog analysis status and recent views", () => {
       receivedHierarchy = existingTags.map((tag) => ({ nameEn: tag.nameEn, parentId: tag.parentId }));
       return parseGeminiTagsOnlyResponse(
         JSON.stringify({
-          tags: [{ en: "Beverage Cooler", fr: "Refroidisseur à boissons", parent: "Refrigeration & Cooling" }],
+          tags: [
+            { en: "Beverage Cooler", fr: "Refroidisseur à boissons", parent: "Refrigeration & Cooling" },
+            { en: "Niche Gadget", fr: "Gadget spécialisé", parent: null },
+          ],
         }),
         "STOP",
       );
@@ -199,7 +205,12 @@ describe("catalog analysis status and recent views", () => {
     const created = await db.tag.findFirstOrThrow({ where: { nameKey: "beverage cooler" } });
     expect(created.nameFr).toBe("Refroidisseur à boissons");
     expect(created.parentId).toBe(group.id);
-    expect(await db.catalogTag.findMany({ where: { catalogId } })).toMatchObject([{ tagId: created.id }]);
+    const fallback = await db.tag.findFirstOrThrow({ where: { nameKey: "niche gadget" } });
+    expect(fallback.parentId).toBe(general.id);
+    expect(await db.catalogTag.findMany({ where: { catalogId } })).toEqual(expect.arrayContaining([
+      expect.objectContaining({ tagId: created.id }),
+      expect.objectContaining({ tagId: fallback.id }),
+    ]));
   });
 
   it("keeps a catalog processed when the supplier analysis is rerun after categories", async () => {
