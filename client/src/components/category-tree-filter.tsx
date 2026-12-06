@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { apiRequest, errorMessage } from "../api/client";
+import { categoriesQueryOptions } from "../api/categories";
+import { errorMessage } from "../api/client";
 import { localize } from "../api/translations";
 import type { Category } from "../api/types";
 import { ErrorAlert } from "./error-alert";
@@ -34,10 +35,7 @@ export function CategoryTreeFilter({ selected, onChange, uncategorized, onUncate
   const [limitError, setLimitError] = useState(false);
   const [open, setOpen] = useState(false);
   const openRef = useRef(false);
-  const query = useQuery({
-    queryKey: ["categories"],
-    queryFn: async () => (await apiRequest<{ items: Category[] }>("GET", "/categories")).items,
-  });
+  const query = useQuery(categoriesQueryOptions);
   const { roots, searchableParents, visibleIds } = useMemo(() => {
     const categories = query.data ?? [];
     const needle = search.trim().toLocaleLowerCase();

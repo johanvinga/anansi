@@ -4,7 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Plus, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { apiRequest, errorMessage } from "../../api/client";
+import { categoriesQueryOptions } from "../../api/categories";
+import { errorMessage } from "../../api/client";
 import { localize } from "../../api/translations";
 import type { Category } from "../../api/types";
 import { CategoryTreeFilter } from "../../components/category-tree-filter";
@@ -26,10 +27,7 @@ export function CategoryEditor({ value, onChange, disabled, maxCategories = 50 }
   const [draft, setDraft] = useState("");
   const [parent, setParent] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const query = useQuery({
-    queryKey: ["categories"],
-    queryFn: async () => (await apiRequest<{ items: Category[] }>("GET", "/categories")).items,
-  });
+  const query = useQuery(categoriesQueryOptions);
   const categories = query.data ?? [];
   const path = (category: Category) => category.path.map((part) => localize(part.name)).join(" / ");
   const byId = new Map(categories.map((category) => [category.id, category]));

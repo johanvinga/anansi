@@ -1,12 +1,18 @@
 import { localize } from "../../api/translations";
 import type { Category } from "../../api/types";
 
+const nameCollator = new Intl.Collator(undefined, { sensitivity: "base" });
+const MAX_TREE_AUTO_EXPAND = 50;
+
 export interface TaxonomyNode {
   category: Category;
   children: TaxonomyNode[];
   directChildCount: number;
   totalDescendantCount: number;
   depth: number;
+  enNameLower: string;
+  frNameLower: string;
+  searchHaystack: string;
 }
 
 export interface TaxonomyIndex {
@@ -47,7 +53,7 @@ export function ancestorIdsOf(category: Category): string[] {
 
 function sortNodes(nodes: TaxonomyNode[]): void {
   nodes.sort((a, b) =>
-    localize(a.category.name).localeCompare(localize(b.category.name), undefined, { sensitivity: "base" })
+    nameCollator.compare(localize(a.category.name), localize(b.category.name))
     || a.category.id.localeCompare(b.category.id),
   );
   for (const node of nodes) {
@@ -69,12 +75,19 @@ function finalizeMetrics(node: TaxonomyNode, depth: number): number {
 export function buildTaxonomyIndex(categories: Category[]): TaxonomyIndex {
   const byId = new Map<string, TaxonomyNode>();
   for (const category of categories) {
+    const enNameLower = category.name.en.toLocaleLowerCase();
+    const frNameLower = category.name.fr.toLocaleLowerCase();
+    const fullPathEn = category.path.map((part) => part.name.en.toLocaleLowerCase()).join(" / ");
+    const fullPathFr = category.path.map((part) => part.name.fr.toLocaleLowerCase()).join(" / ");
     byId.set(category.id, {
       category,
       children: [],
       directChildCount: 0,
       totalDescendantCount: 0,
       depth: 0,
+      enNameLower,
+      frNameLower,
+      searchHaystack: `${enNameLower} ${frNameLower} ${fullPathEn} ${fullPathFr}`,
     });
   }
 
@@ -123,13 +136,11 @@ export function buildTaxonomyIndex(categories: Category[]): TaxonomyIndex {
   };
 }
 
-function matchesCategoryText(category: Category, needle: string): boolean {
-  if (category.name.en.toLocaleLowerCase().includes(needle)) return true;
-  if (category.name.fr.toLocaleLowerCase().includes(needle)) return true;
-  return false;
+function matchesNodeText(node: TaxonomyNode, needle: string): boolean {
+  return node.enNameLower.includes(needle) || node.frNameLower.includes(needle);
 }
 
-/** Filters the hierarchy tree while keeping ancestor paths and expanding branches that contain matches. */
+/** Filters the hierarchy tree while keeping ancestor paths and expanding branches that contain direct matches. */
 export function filterTaxonomyTree(roots: TaxonomyNode[], rawQuery: string): FilteredTaxonomyTree {
   const needle = rawQuery.trim().toLocaleLowerCase();
   if (!needle) {
@@ -139,23 +150,34 @@ export function filterTaxonomyTree(roots: TaxonomyNode[], rawQuery: string): Fil
   const autoExpandedIds = new Set<string>();
   let matchCount = 0;
 
-  function filterNode(node: TaxonomyNode, ancestorMatched: boolean): TaxonomyNode | null {
-    const selfMatched = matchesCategoryText(node.category, needle);
+  function filterNode(
+    node: TaxonomyNode,
+    ancestorMatched: boolean,
+  ): { node: TaxonomyNode; hasDirectMatch: boolean } | null {
+    const selfMatched = matchesNodeText(node, needle);
     if (selfMatched) matchCount += 1;
 
     const filteredChildren: TaxonomyNode[] = [];
+    let hasDirectDescendantMatch = false;
     for (const child of node.children) {
       const kept = filterNode(child, ancestorMatched || selfMatched);
-      if (kept) filteredChildren.push(kept);
+      if (kept) {
+        filteredChildren.push(kept.node);
+        if (kept.hasDirectMatch) hasDirectDescendantMatch = true;
+      }
     }
 
     if (selfMatched || ancestorMatched || filteredChildren.length > 0) {
-      if (filteredChildren.length > 0) {
+      // Only auto-expand ancestors leading to a direct match, not every descendant of a matched parent.
+      if (hasDirectDescendantMatch) {
         autoExpandedIds.add(node.category.id);
       }
       return {
-        ...node,
-        children: filteredChildren,
+        node: {
+          ...node,
+          children: filteredChildren,
+        },
+        hasDirectMatch: selfMatched || hasDirectDescendantMatch,
       };
     }
     return null;
@@ -164,10 +186,16 @@ export function filterTaxonomyTree(roots: TaxonomyNode[], rawQuery: string): Fil
   const filteredRoots: TaxonomyNode[] = [];
   for (const root of roots) {
     const kept = filterNode(root, false);
-    if (kept) filteredRoots.push(kept);
+    if (kept) filteredRoots.push(kept.node);
   }
 
-  return { roots: filteredRoots, autoExpandedIds, matchCount };
+  // Avoid mounting huge expanded subtrees on overly broad queries.
+  const boundedAutoExpanded =
+    needle.length >= 2 && autoExpandedIds.size <= MAX_TREE_AUTO_EXPAND
+      ? autoExpandedIds
+      : new Set<string>();
+
+  return { roots: filteredRoots, autoExpandedIds: boundedAutoExpanded, matchCount };
 }
 
 /** Searches across category names, translations, parent names, and full hierarchy paths. */
@@ -181,21 +209,16 @@ export function searchTaxonomy(index: TaxonomyIndex, rawQuery: string): Taxonomy
   const scored: Array<{ node: TaxonomyNode; score: number }> = [];
 
   for (const node of index.allNodes) {
-    const { category } = node;
-    const enName = category.name.en.toLocaleLowerCase();
-    const frName = category.name.fr.toLocaleLowerCase();
-    const fullPathEn = category.path.map((part) => part.name.en.toLocaleLowerCase()).join(" / ");
-    const fullPathFr = category.path.map((part) => part.name.fr.toLocaleLowerCase()).join(" / ");
-    const haystack = `${enName} ${frName} ${fullPathEn} ${fullPathFr}`;
+    const { enNameLower, frNameLower, searchHaystack } = node;
 
-    if (!tokens.every((token) => haystack.includes(token))) {
+    if (!tokens.every((token) => searchHaystack.includes(token))) {
       continue;
     }
 
     let score = 0;
-    if (enName === needle || frName === needle) score += 100;
-    else if (enName.startsWith(needle) || frName.startsWith(needle)) score += 60;
-    else if (enName.includes(needle) || frName.includes(needle)) score += 40;
+    if (enNameLower === needle || frNameLower === needle) score += 100;
+    else if (enNameLower.startsWith(needle) || frNameLower.startsWith(needle)) score += 60;
+    else if (enNameLower.includes(needle) || frNameLower.includes(needle)) score += 40;
     else score += 15;
 
     scored.push({ node, score });
@@ -203,7 +226,7 @@ export function searchTaxonomy(index: TaxonomyIndex, rawQuery: string): Taxonomy
 
   scored.sort((a, b) =>
     b.score - a.score
-    || localize(a.node.category.name).localeCompare(localize(b.node.category.name), undefined, { sensitivity: "base" }),
+    || nameCollator.compare(localize(a.node.category.name), localize(b.node.category.name)),
   );
 
   return scored.slice(0, 50).map((entry) => entry.node);

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, Folder, FolderTree, SearchX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -33,8 +33,9 @@ export function CategorySearchDialog({
 }: CategorySearchDialogProps) {
   const { t } = useTranslation();
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
 
-  const results = useMemo(() => searchTaxonomy(index, query), [index, query]);
+  const results = useMemo(() => searchTaxonomy(index, deferredQuery), [index, deferredQuery]);
 
   function handleOpenChange(nextOpen: boolean) {
     if (!nextOpen) setQuery("");

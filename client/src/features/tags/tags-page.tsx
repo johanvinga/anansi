@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CATEGORIES_QUERY_KEY } from "../../api/categories";
 import { apiRequest, errorMessage } from "../../api/client";
 import { formatDateShort } from "../../api/format";
 import { localize } from "../../api/translations";
@@ -52,7 +53,10 @@ export function TagsPage({ isAdmin }: TagsPageProps) {
       setCreating(false);
       setNameEn("");
       setNameFr("");
-      await queryClient.invalidateQueries({ queryKey: ["tags"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["tags"] }),
+        queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY }),
+      ]);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
