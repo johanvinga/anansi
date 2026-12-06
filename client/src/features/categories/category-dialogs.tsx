@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, FileText, FolderTree, Search } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -458,15 +458,27 @@ interface AssignCatalogDialogProps {
   onAssigned: (catalogName: string) => void;
 }
 
+const CATALOG_SEARCH_DEBOUNCE_MS = 250;
+
 export function AssignCatalogDialog({ category, onClose, onAssigned }: AssignCatalogDialogProps) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [assigningId, setAssigningId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (trimmed === debouncedSearch) return;
+    const timer = window.setTimeout(() => setDebouncedSearch(trimmed), CATALOG_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [search, debouncedSearch]);
+
+  const activeSearch = search.trim() ? debouncedSearch : "";
+
   const catalogsQuery = useQuery({
-    queryKey: ["catalogs", "assign-picker", search],
-    queryFn: () => loadCatalogList({ page: 1, pageSize: 20, search: search.trim(), status: "", categoryIds: [] }),
+    queryKey: ["catalogs", "assign-picker", activeSearch],
+    queryFn: () => loadCatalogList({ page: 1, pageSize: 20, search: activeSearch, status: "", categoryIds: [] }),
     placeholderData: keepPreviousData,
   });
 

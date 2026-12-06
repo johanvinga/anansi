@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { CATEGORIES_QUERY_KEY } from "../api/categories";
 import { apiRequest, errorMessage } from "../api/client";
 import { localize } from "../api/translations";
 import type { Tag } from "../api/types";
@@ -44,6 +45,7 @@ export function TagSelector({ label, value, onChange, disabled, onCreatingChange
       setNameFr("");
       setCreating(false);
       void queryClient.invalidateQueries({ queryKey: ["tags"] });
+      void queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY });
     } catch (err) {
       setError(errorMessage(err));
     } finally {

@@ -3,8 +3,14 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, FolderTree, Plus, Search, X } from "lucide-react";
 import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { useDefaultLayout } from "react-resizable-panels";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable";
 import {
   Sheet,
   SheetContent,
@@ -13,11 +19,13 @@ import {
   SheetTitle,
 } from "@/components/ui/sheet";
 import { Spinner } from "@/components/ui/spinner";
-import { apiRequest, errorMessage } from "../../api/client";
+import { categoriesQueryOptions, CATEGORIES_QUERY_KEY } from "../../api/categories";
+import { errorMessage } from "../../api/client";
 import { localize } from "../../api/translations";
 import type { Category } from "../../api/types";
 import { useAuth } from "../../auth/auth-state";
 import { ErrorAlert } from "../../components/error-alert";
+import { useIsMobile } from "../../hooks/use-mobile";
 import { CategoryDetailPanel } from "./category-detail-panel";
 import {
   AssignCatalogDialog,
@@ -42,10 +50,14 @@ export function CategoriesPage() {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const isAdmin = user?.role === "admin";
+  const isMobile = useIsMobile();
+  const { defaultLayout, onLayoutChanged } = useDefaultLayout({
+    id: "category-explorer-layout",
+    storage: localStorage,
+  });
 
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
-  const [treeFilter, setTreeFilter] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [createParentId, setCreateParentId] = useState<string | null | undefined>(undefined);
@@ -55,10 +67,7 @@ export function CategoriesPage() {
   const [assigningCatalogFor, setAssigningCatalogFor] = useState<Category | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
 
-  const categoriesQuery = useQuery({
-    queryKey: ["categories"],
-    queryFn: async () => (await apiRequest<{ items: Category[] }>("GET", "/categories")).items,
-  });
+  const categoriesQuery = useQuery(categoriesQueryOptions);
 
   const allCategories = useMemo(() => categoriesQuery.data ?? [], [categoriesQuery.data]);
   const loaded = categoriesQuery.isSuccess;
@@ -102,7 +111,7 @@ export function CategoriesPage() {
   }, [toast]);
 
   const refreshRelated = useCallback(() => {
-    void queryClient.invalidateQueries({ queryKey: ["categories"] });
+    void queryClient.invalidateQueries({ queryKey: CATEGORIES_QUERY_KEY });
     void queryClient.invalidateQueries({ queryKey: ["suppliers"] });
     void queryClient.invalidateQueries({ queryKey: ["supplier"] });
     void queryClient.invalidateQueries({ queryKey: ["catalogs"] });
@@ -237,23 +246,8 @@ export function CategoriesPage() {
               {t("common.loading")}
             </p>
           </div>
-        ) : (
-          <div className="flex min-h-[34rem] flex-col md:flex-row">
-            <CategoryTreePanel
-              index={taxonomy}
-              selectedId={categoryId}
-              expandedIds={effectiveExpandedIds}
-              filterQuery={treeFilter}
-              onFilterChange={setTreeFilter}
-              onSelect={selectCategory}
-              onToggleExpand={toggleExpand}
-              onExpandAll={expandAll}
-              onCollapseAll={collapseAll}
-              isAdmin={isAdmin}
-              onCreateRoot={() => setCreateParentId(null)}
-              className="hidden md:flex md:max-h-[calc(100dvh-16rem)] md:w-[270px] md:shrink-0 md:border-r lg:w-[330px]"
-            />
-
+        ) : isMobile ? (
+          <div className="flex min-h-[34rem] flex-col">
             <CategoryDetailPanel
               index={taxonomy}
               selectedNode={selectedNode}
@@ -266,6 +260,50 @@ export function CategoriesPage() {
               onAssignCatalog={setAssigningCatalogFor}
             />
           </div>
+        ) : (
+          <ResizablePanelGroup
+            orientation="horizontal"
+            defaultLayout={defaultLayout}
+            onLayoutChanged={onLayoutChanged}
+            className="min-h-[34rem]"
+          >
+            <ResizablePanel
+              id="category-tree"
+              defaultSize={400}
+              minSize={220}
+              maxSize="55%"
+              className="flex max-h-[calc(100dvh-16rem)]"
+            >
+              <CategoryTreePanel
+                index={taxonomy}
+                selectedId={categoryId}
+                expandedIds={effectiveExpandedIds}
+                onSelect={selectCategory}
+                onToggleExpand={toggleExpand}
+                onExpandAll={expandAll}
+                onCollapseAll={collapseAll}
+                isAdmin={isAdmin}
+                onCreateRoot={() => setCreateParentId(null)}
+                className="w-full"
+              />
+            </ResizablePanel>
+
+            <ResizableHandle withHandle />
+
+            <ResizablePanel id="category-detail" minSize="40%" className="flex">
+              <CategoryDetailPanel
+                index={taxonomy}
+                selectedNode={selectedNode}
+                isAdmin={isAdmin}
+                onSelectCategory={selectCategory}
+                onAddSubcategory={(parentId) => setCreateParentId(parentId)}
+                onEditCategory={setEditing}
+                onMoveCategory={setMoving}
+                onDeleteCategory={setDeleting}
+                onAssignCatalog={setAssigningCatalogFor}
+              />
+            </ResizablePanel>
+          </ResizablePanelGroup>
         )}
       </Card>
 
@@ -280,8 +318,6 @@ export function CategoriesPage() {
             index={taxonomy}
             selectedId={categoryId}
             expandedIds={effectiveExpandedIds}
-            filterQuery={treeFilter}
-            onFilterChange={setTreeFilter}
             onSelect={selectCategory}
             onToggleExpand={toggleExpand}
             onExpandAll={expandAll}

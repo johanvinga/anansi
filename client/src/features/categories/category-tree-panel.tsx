@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Folder, FolderOpen, Plus, Search, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -9,12 +9,12 @@ import { localize } from "../../api/translations";
 import { cn } from "../../lib/utils";
 import { filterTaxonomyTree, type TaxonomyIndex, type TaxonomyNode } from "./taxonomy-utils";
 
+const TREE_FILTER_DEBOUNCE_MS = 150;
+
 interface CategoryTreePanelProps {
   index: TaxonomyIndex;
   selectedId?: string;
   expandedIds: Set<string>;
-  filterQuery: string;
-  onFilterChange: (value: string) => void;
   onSelect: (categoryId: string) => void;
   onToggleExpand: (categoryId: string) => void;
   onExpandAll: () => void;
@@ -28,8 +28,6 @@ export function CategoryTreePanel({
   index,
   selectedId,
   expandedIds,
-  filterQuery,
-  onFilterChange,
   onSelect,
   onToggleExpand,
   onExpandAll,
@@ -39,19 +37,31 @@ export function CategoryTreePanel({
   className,
 }: CategoryTreePanelProps) {
   const { t } = useTranslation();
-  const trimmedFilter = filterQuery.trim();
+  const [filterQuery, setFilterQuery] = useState("");
+  const [debouncedFilter, setDebouncedFilter] = useState("");
+
+  useEffect(() => {
+    const trimmed = filterQuery.trim();
+    if (trimmed === debouncedFilter) return;
+    const timer = window.setTimeout(() => setDebouncedFilter(trimmed), TREE_FILTER_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [filterQuery, debouncedFilter]);
+
+  const activeFilter = filterQuery.trim() ? debouncedFilter : "";
+  const deferredFilter = useDeferredValue(activeFilter);
 
   const filtered = useMemo(
-    () => filterTaxonomyTree(index.roots, filterQuery),
-    [index.roots, filterQuery],
+    () => filterTaxonomyTree(index.roots, deferredFilter),
+    [index.roots, deferredFilter],
   );
 
   const effectiveExpanded = useMemo(() => {
-    if (!trimmedFilter) return expandedIds;
+    if (!deferredFilter) return expandedIds;
+    if (filtered.autoExpandedIds.size === 0) return expandedIds;
     const merged = new Set(expandedIds);
     for (const id of filtered.autoExpandedIds) merged.add(id);
     return merged;
-  }, [trimmedFilter, expandedIds, filtered.autoExpandedIds]);
+  }, [deferredFilter, expandedIds, filtered.autoExpandedIds]);
 
   const anyExpanded = index.expandableIds.some((id) => expandedIds.has(id));
 
@@ -96,7 +106,7 @@ export function CategoryTreePanel({
             aria-label={t("categories.filterTreeLabel")}
             placeholder={t("categories.filterTreePlaceholder")}
             value={filterQuery}
-            onChange={(event) => onFilterChange(event.target.value)}
+            onChange={(event) => setFilterQuery(event.target.value)}
             className="h-8 bg-transparent text-xs"
           />
           {filterQuery ? (
@@ -104,7 +114,7 @@ export function CategoryTreePanel({
               <button
                 type="button"
                 aria-label={t("common.clear")}
-                onClick={() => onFilterChange("")}
+                onClick={() => setFilterQuery("")}
                 className="flex size-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3.5" aria-hidden="true" />
@@ -123,8 +133,8 @@ export function CategoryTreePanel({
         <div className="px-2 pb-3">
           {filtered.roots.length === 0 ? (
             <p className="px-2 py-8 text-center text-xs text-muted-foreground">
-              {trimmedFilter
-                ? t("categories.filterTreeEmpty", { query: trimmedFilter })
+              {deferredFilter
+                ? t("categories.filterTreeEmpty", { query: deferredFilter })
                 : t("categories.noCategories")}
             </p>
           ) : (
@@ -172,7 +182,7 @@ interface CategoryTreeItemProps {
   isRoot?: boolean;
 }
 
-function CategoryTreeItem({
+const CategoryTreeItem = memo(function CategoryTreeItem({
   node,
   selectedId,
   expandedIds,
@@ -289,4 +299,4 @@ function CategoryTreeItem({
       ) : null}
     </li>
   );
-}
+});
