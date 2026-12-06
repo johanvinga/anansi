@@ -85,7 +85,9 @@ export interface CategoryRef {
 export interface Category extends CategoryRef {
   parentId: string | null;
   path: CategoryRef[];
+  catalogCount?: number;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface Tag {

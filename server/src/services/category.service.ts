@@ -12,7 +12,9 @@ export interface CategoryRefDto {
 export interface CategoryDto extends CategoryRefDto {
   parentId: string | null;
   path: CategoryRefDto[];
+  catalogCount: number;
   createdAt: string;
+  updatedAt: string;
 }
 
 interface CategoryRow {
@@ -23,6 +25,8 @@ interface CategoryRow {
   parentId: string | null;
   isArchived: boolean;
   createdAt: Date;
+  updatedAt: Date;
+  _count?: { catalogs: number };
 }
 
 interface CategoryMutations {
@@ -51,7 +55,9 @@ function toDto(row: CategoryRow, byId: Map<string, CategoryRow>): CategoryDto {
     ...ref(row),
     parentId: row.parentId,
     path: buildPath(row, byId),
+    catalogCount: row._count?.catalogs ?? 0,
     createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
   };
 }
 
@@ -66,6 +72,8 @@ async function activeCategoryRows(db: Database | Prisma.TransactionClient): Prom
       parentId: true,
       isArchived: true,
       createdAt: true,
+      updatedAt: true,
+      _count: { select: { catalogs: true } },
     },
   });
 }
@@ -226,7 +234,8 @@ export async function updateCategory(
     });
     const rows = await activeCategoryRows(tx);
     const byId = new Map(rows.map((row) => [row.id, row]));
-    return toDto(updated, byId);
+    const updatedRow = byId.get(updated.id) ?? updated;
+    return toDto(updatedRow, byId);
   });
 }
 
