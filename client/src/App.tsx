@@ -23,6 +23,8 @@ import { DashboardPage } from "./features/dashboard/dashboard-page";
 import { TagsPage } from "./features/tags/tags-page";
 import { CategoriesPage } from "./features/categories/categories-page";
 import { ErrorAlert } from "./components/error-alert";
+import { BrandProfilePage } from "./features/brand-profile/brand-profile-page";
+import { BrandedCatalogsPage, BrandedCatalogDetailPage } from "./features/branded-catalogs/branded-catalogs-page";
 
 export function App() {
   const { t } = useTranslation();
@@ -120,6 +122,8 @@ export function App() {
         <Route path="products/:productId" element={<ProductsPage />} />
         <Route path="catalogs" element={<CatalogsPage />} />
         <Route path="catalogs/:catalogId/workspace" element={<CatalogWorkspace />} />
+        <Route path="branded-catalogs" element={<BrandedCatalogsPage />} />
+        <Route path="branded-catalogs/:brandedCatalogId" element={<BrandedCatalogDetailPage />} />
         <Route path="categories" element={<CategoriesPage />} />
         <Route path="categories/:categoryId" element={<CategoriesPage />} />
         <Route path="tags" element={<TagsPage isAdmin={isAdmin} />} />
@@ -127,6 +131,7 @@ export function App() {
         <Route path="attribute-sets/:attributeSetId" element={<AttributeSetBuilderPage />} />
         {isAdmin ? <Route path="users" element={<UsersPage />} /> : null}
         {isAdmin ? <Route path="audit" element={<AuditLogPage />} /> : null}
+        {isAdmin ? <Route path="brand-profile" element={<BrandProfilePage />} /> : null}
         <Route path="account" element={<AccountPage />} />
         <Route path="*" element={<Navigate to="/suppliers" replace />} />
       </Route>

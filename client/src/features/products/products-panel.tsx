@@ -31,12 +31,14 @@ import { SearchForm } from "../../components/search-form";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
 import { ProductForm } from "./product-form";
+import { ProductImageGallery } from "./product-image-gallery";
 import { PinItemButton } from "../../components/pin-item-button";
 import { ShareItemButton } from "../../components/share-item-button";
 import { usePagedList, usePageClamp } from "../../lib/use-paged-list";
 
 function productSelectionItem(product: ProductSummary) {
-  return { id: product.id, label: `${localize(product.name)} (${product.supplierSku})` };
+  const sku = product.supplierSku ? ` (${product.supplierSku})` : "";
+  return { id: product.id, label: `${localize(product.name)}${sku}` };
 }
 
 interface ProductsPanelProps {
@@ -210,7 +212,7 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                         {productName}
                       </Button>
                       <span className="block truncate font-mono text-xs text-muted-foreground">
-                        {product.supplierSku}
+                        {product.supplierSku ?? "—"}
                       </span>
                     </div>
                   </div>
@@ -352,6 +354,12 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
             {!viewing && detailQuery.error ? <ErrorAlert message={errorMessage(detailQuery.error)} /> : null}
             {viewing ? (
               <>
+                <ProductImageGallery
+                  productId={viewing.id}
+                  productName={viewing.name}
+                  images={viewing.images}
+                  isAdmin={isAdmin}
+                />
                 <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <dt className="text-muted-foreground">{t("products.supplier")}</dt>
@@ -359,7 +367,11 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                   </div>
                   <div>
                     <dt className="text-muted-foreground">{t("products.supplierSku")}</dt>
-                    <dd className="font-mono text-sm">{viewing.supplierSku}</dd>
+                    <dd className="font-mono text-sm">{viewing.supplierSku ?? "—"}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted-foreground">{t("products.productCode")}</dt>
+                    <dd className="font-mono text-sm">{viewing.productCode ?? "—"}</dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">Tags</dt>
@@ -385,10 +397,46 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                   </div>
                   <div>
                     <dt className="text-muted-foreground">{t("products.catalogSource")}</dt>
-                    <dd>
-                      {viewing.catalogSource
-                        ? `${viewing.catalogSource.name} · ${t("products.catalogPages")}: ${viewing.catalogSource.pageNumbers.join(", ")}`
-                        : "—"}
+                    <dd className="space-y-2">
+                      {viewing.catalogSource ? (
+                        <div>
+                          <p>{viewing.catalogSource.name}</p>
+                          <div className="flex flex-wrap gap-x-2">
+                            {viewing.catalogSource.pageNumbers.map((pageNumber) => (
+                              <a
+                                key={pageNumber}
+                                className="text-sm underline underline-offset-4 hover:text-foreground"
+                                href={`/api/v1/catalogs/${viewing.catalogSource!.id}/view#page=${pageNumber}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={t("products.openSourcePage", { page: pageNumber })}
+                              >
+                                {pageNumber}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                      {viewing.brandedCatalogReferences.map((reference) => (
+                        <div key={reference.brandedCatalogId}>
+                          <p className="text-sm">{t("products.brandedCatalogVersion", { version: reference.version })}</p>
+                          <div className="flex flex-wrap gap-x-2">
+                            {reference.generatedPageNumbers.map((pageNumber) => (
+                              <a
+                                key={pageNumber}
+                                className="text-sm underline underline-offset-4 hover:text-foreground"
+                                href={`/api/v1/branded-catalogs/${reference.brandedCatalogId}/view#page=${pageNumber}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={t("products.openGeneratedPage", { page: pageNumber })}
+                              >
+                                {pageNumber}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                      {!viewing.catalogSource && viewing.brandedCatalogReferences.length === 0 ? "—" : null}
                     </dd>
                   </div>
                 </dl>

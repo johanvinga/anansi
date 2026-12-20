@@ -1,8 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, ChevronLeft, ChevronRight, Plus, Sparkles, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronLeft, ChevronRight, FileStack, Plus, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useLocation, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,6 +21,7 @@ import { usePagedList } from "../../lib/use-paged-list";
 import { ProductForm } from "../products/product-form";
 import type { CatalogNeighbor } from "./catalog-neighbors";
 import { useCatalogNeighbors } from "./use-catalog-neighbors";
+import { StartBrandedCatalogDialog } from "../branded-catalogs/start-branded-catalog-dialog";
 
 export function CatalogWorkspace() {
   const { catalogId = "" } = useParams();
@@ -59,6 +60,7 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
   const [populateError, setPopulateError] = useState<string | null>(null);
   const [populateNotice, setPopulateNotice] = useState<string | null>(null);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [brandedCatalogDialogOpen, setBrandedCatalogDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const settingsQuery = useQuery({ queryKey: ["settings"], queryFn: loadSettings });
@@ -217,6 +219,24 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
               {isAdmin ? (
                 <Button
                   type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setBrandedCatalogDialogOpen(true)}
+                >
+                  <FileStack />
+                  {t("brandedCatalogs.startConversion")}
+                </Button>
+              ) : null}
+              {catalog.supplierId ? (
+                <Button asChild type="button" variant="ghost" size="sm">
+                  <Link to={`/branded-catalogs?supplierId=${encodeURIComponent(catalog.supplierId)}`}>
+                    {t("brandedCatalogs.viewVersions")}
+                  </Link>
+                </Button>
+              ) : null}
+              {isAdmin ? (
+                <Button
+                  type="button"
                   variant="destructive"
                   size="sm"
                   disabled={deleting}
@@ -289,17 +309,31 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
         />
       ) : null}
       {catalog && isAdmin ? (
-        <ConfirmDialog
-          open={deleteConfirmOpen}
-          title={t("catalogs.confirmDeleteTitle", { name: catalog.name })}
-          description={t("catalogs.confirmDeleteFileDescription")}
-          confirmLabel={t("catalogs.deleteCatalog")}
-          busy={deleting}
-          onConfirm={() => void deleteCatalog()}
-          onCancel={() => {
-            if (!deleting) setDeleteConfirmOpen(false);
-          }}
-        />
+        <>
+          <ConfirmDialog
+            open={deleteConfirmOpen}
+            title={t("catalogs.confirmDeleteTitle", { name: catalog.name })}
+            description={t("catalogs.confirmDeleteFileDescription")}
+            confirmLabel={t("catalogs.deleteCatalog")}
+            busy={deleting}
+            onConfirm={() => void deleteCatalog()}
+            onCancel={() => {
+              if (!deleting) setDeleteConfirmOpen(false);
+            }}
+          />
+          <StartBrandedCatalogDialog
+            catalogId={catalog.id}
+            open={brandedCatalogDialogOpen}
+            onOpenChange={setBrandedCatalogDialogOpen}
+            onStarted={(id) => {
+              void Promise.all([
+                queryClient.invalidateQueries({ queryKey: ["branded-catalogs"] }),
+                queryClient.invalidateQueries({ queryKey: ["supplier", catalog.supplierId] }),
+              ]);
+              navigate(`/branded-catalogs/${id}`);
+            }}
+          />
+        </>
       ) : null}
     </div>
   );

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   BookOpen,
+  FileStack,
   Boxes,
   ChevronsUpDown,
   FolderTree,
@@ -10,6 +11,7 @@ import {
   LogOut,
   Moon,
   Package,
+  Palette,
   ScrollText,
   Sun,
   Tags,
@@ -65,6 +67,7 @@ const CATALOG_ITEMS: NavItem[] = [
   { to: "/suppliers", labelKey: "nav.suppliers", icon: Truck },
   { to: "/products", labelKey: "nav.products", icon: Package },
   { to: "/catalogs", labelKey: "nav.catalogs", icon: BookOpen },
+  { to: "/branded-catalogs", labelKey: "nav.brandedCatalogs", icon: FileStack },
   { to: "/attribute-sets", labelKey: "nav.attributeSets", icon: ListTree },
   { to: "/categories", labelKey: "nav.categories", icon: FolderTree },
   { to: "/tags", labelKey: "nav.tags", icon: Tags },
@@ -73,6 +76,7 @@ const CATALOG_ITEMS: NavItem[] = [
 const ADMIN_ITEMS: NavItem[] = [
   { to: "/users", labelKey: "nav.users", icon: Users },
   { to: "/audit", labelKey: "nav.auditLog", icon: ScrollText },
+  { to: "/brand-profile", labelKey: "nav.brandProfile", icon: Palette },
 ];
 
 const ACCOUNT_ITEMS: NavItem[] = [{ to: "/account", labelKey: "nav.myAccount", icon: UserRound }];

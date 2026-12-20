@@ -107,11 +107,72 @@ export interface Supplier {
   postalCode: string | null;
   country: string | null;
   website: string | null;
+  productCodePrefix: string | null;
   tags: Tag[];
   /** Present on list responses: whether the current user pinned this supplier. */
   pinned?: boolean;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface BrandProfile {
+  id: number;
+  companyName: string;
+  legalName: string | null;
+  hasLogo: boolean;
+  email: string | null;
+  phone: string | null;
+  website: string | null;
+  street: string | null;
+  city: string | null;
+  stateRegion: string | null;
+  postalCode: string | null;
+  country: string | null;
+  brandColors: {
+    primary: string;
+    secondary: string;
+    accent: string;
+  };
+  brandFont: string | null;
+  taxIdentifier: string | null;
+  businessRegistrationId: string | null;
+  showRegistrationIds: boolean;
+  updatedAt: string;
+}
+
+export type BrandedCatalogStatus = "queued" | "processing" | "partial" | "completed" | "failed" | "cancelled";
+
+export interface BrandedCatalog {
+  id: string;
+  supplierId: string;
+  supplierName: string;
+  sourceCatalogId: string;
+  sourceCatalogName: string;
+  version: number;
+  status: BrandedCatalogStatus;
+  stage: string;
+  progress: number;
+  estimatedCost: number | null;
+  costCap: number | null;
+  actualCost: number | null;
+  processingError: string | null;
+  createdAt: string;
+  startedAt: string | null;
+  completedAt: string | null;
+  outputs: { pdf: boolean; productsCsv: boolean; reportCsv: boolean };
+  pageCount: number;
+  productCount: number;
+}
+
+export interface BrandedCatalogEstimate {
+  catalogId: string;
+  pageCount: number;
+  estimatedCost: number | null;
+  defaultCostCap: number | null;
+  cloudProcessingEnabled: boolean;
+  brandProfileConfigured: boolean;
+  supplierAssigned: boolean;
+  withinPageLimit: boolean;
 }
 
 export interface SupplierContact {
@@ -337,16 +398,29 @@ export interface AttributeSetDetail {
 
 export type AttributeValue = string | number | boolean | null;
 
+export interface ProductImageMetadata {
+  id: string;
+  mimeType: string;
+  sizeBytes: number;
+  sourceCatalogId: string | null;
+  sourcePageNumber: number | null;
+  createdAt: string;
+}
+
 export interface ProductSummary {
   id: string;
   supplierId: string;
   supplierName: string;
   name: Translated;
   productType: Translated | null;
-  supplierSku: string;
+  supplierSku: string | null;
+  productCode: string | null;
   minQuantity: number | null;
   cost: string | null;
   currency: string | null;
+  images: ProductImageMetadata[];
+  /** Compatibility field for clients still using the former single-image API. */
+  image: { mimeType: string; sizeBytes: number } | null;
   tags: Tag[];
   attributeSet: { id: string; name: Translated } | null;
   catalogSource: {
@@ -375,6 +449,12 @@ export interface ProductAttributeValue {
 export interface ProductDetail extends ProductSummary {
   description: TranslatedText;
   attributeValues: ProductAttributeValue[];
+  brandedCatalogReferences: Array<{
+    brandedCatalogId: string;
+    version: number;
+    sourcePageNumbers: number[];
+    generatedPageNumbers: number[];
+  }>;
 }
 
 export interface AppSettings {
@@ -382,6 +462,8 @@ export interface AppSettings {
   maxUploadMb: number;
   catalogExtractionEnabled: boolean;
   catalogBatchEnabled: boolean;
+  brandedCatalogEnabled: boolean;
+  brandedCatalogMaxCostUsd: number | null;
   currencies: string[];
 }
 

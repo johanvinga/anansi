@@ -11,6 +11,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 
+const MAX_IMMEDIATE_POPULATE_CATALOGS = 500;
+
 interface PopulateModeDialogProps {
   count: number;
   busy: boolean;
@@ -24,6 +26,7 @@ interface PopulateModeDialogProps {
  */
 export function PopulateModeDialog({ count, busy, onConfirm, onClose }: PopulateModeDialogProps) {
   const { t } = useTranslation();
+  const immediateAllowed = count <= MAX_IMMEDIATE_POPULATE_CATALOGS;
   return (
     <Dialog open onOpenChange={(isOpen) => !isOpen && !busy && onClose()}>
       <DialogContent className="sm:max-w-md">
@@ -35,7 +38,7 @@ export function PopulateModeDialog({ count, busy, onConfirm, onClose }: Populate
           <DialogClose asChild>
             <Button type="button" variant="outline" disabled={busy}>{t("common.cancel")}</Button>
           </DialogClose>
-          <Button type="button" variant="outline" disabled={busy} onClick={() => onConfirm("immediate")}>
+          <Button type="button" variant="outline" disabled={busy || !immediateAllowed} onClick={() => onConfirm("immediate")}>
             <Sparkles />
             {t("catalogs.batchDialogNow")}
           </Button>

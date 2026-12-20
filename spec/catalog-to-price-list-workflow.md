@@ -20,7 +20,9 @@ getting priced products into the database:
 2. **Draft Supplier Price-List Request:** Select newly created or existing
    unpriced products for a supplier and generate a ready-to-send price request
    message (email / WeChat / WhatsApp) in English, French, or both, optionally
-   accompanied by a pre-filled Excel/CSV request template.
+   accompanied by a pre-filled Excel/CSV request template. In Phase 2, admins
+   can also send price or catalog requests from a shared connected mailbox and
+   track the conversation and replies.
 3. **Analyze Received Price Lists (Excel / CSV):** Upload a supplier's CSV or
    Excel price list (or ingest it via a connected Mailbox API in Phase 2). The
    system parses sheets, maps columns, validates prices/currencies/MOQs, and
@@ -52,9 +54,12 @@ getting priced products into the database:
     BullMQ/Redis, and the 8 req/min Gemini rate limiter (`FR-CLG-12`).
 - **Roles & security:** Only `admin` users can extract products, draft/export
   supplier price requests, upload/apply price lists, or edit the Supplier SKU
-  Price Book. `standard` users have read-only access to the Supplier SKU Price
-  Book and existing products. All routes follow `/api/v1` session guards, CSRF
-  `Origin` checks, and private file storage rules.
+  Price Book. In Phase 2, all authenticated users may connect their own
+  mailboxes and view shared mailbox conversations; only admins may send or reply.
+  Allowing standard users to connect a mailbox is a proposed exception to
+  `SPEC.md`'s read-only rule and requires approval before implementation.
+  Standard users otherwise retain read-only access. All routes follow `/api/v1`
+  session guards, CSRF `Origin` checks, and private file storage rules.
 
 ---
 
@@ -179,22 +184,34 @@ added later.
 
 ---
 
-## 7. Phase 2 — Mailbox API Automated Price-List Ingestion
+## 7. Phase 2 — Shared Mailboxes & Automated Price-List Ingestion
 
 Once the manual CSV/Excel upload and matching engine (Stages 3–4) are proven in
-production, add an automated mailbox ingestion worker that feeds directly into
-the exact same parser and matching engine.
+production, add shared supplier email conversations and an automated mailbox
+ingestion worker that feeds into the same parser and matching engine. Each
+authenticated user may connect their own mailbox; every connected mailbox is
+automatically shared with all authenticated app users.
 
-### 7.1 Ingestion Pipeline
+### 7.1 Connection, Sharing & Conversations
 
 | ID | Requirement |
 |---|---|
-| FR-MBX-01 | Support connecting a dedicated sourcing mailbox via OAuth2/API (**Microsoft Graph** for M365 or **Gmail API**; IMAP as optional fallback). Credentials/tokens are configured via server environment variables/secrets—never stored in plaintext in the DB or exposed to the client. |
-| FR-MBX-02 | A BullMQ scheduled worker polls unread messages (or processes webhook notifications) on a configurable interval, tracking processed `messageId`s to guarantee idempotency. |
-| FR-MBX-03 | **Sender matching:** Extract the authenticated `From` address and match it case-insensitively against `SupplierContact.email`. If multiple suppliers share a contact email (or no contact matches), do not guess—stage the email in an **"Unassigned Inbox Imports"** queue for admin triage. |
-| FR-MBX-04 | **Attachment processing:** Filter attachments for `.csv`, `.xlsx`, `.xls` (respecting size and zip-bomb limits from `FR-PRC-03`). Save valid attachments privately as `SupplierAsset` records for the matched supplier and run the Stage 3 deterministic parser + matching engine. |
+| FR-MBX-01 | Each authenticated user may connect their own mailbox using OAuth2. Support **Zoho Mail**; Microsoft Graph and Gmail API are future provider options. Use server-side authorization with least-privilege scopes, a validated OAuth state, and provider-specific regional endpoints. Client secrets and encryption keys use server-side secrets; refresh tokens are encrypted at rest and never exposed to the client or logs. |
+| FR-MBX-08 | Every connected mailbox is automatically shared with all authenticated app users, including future users. Before authorizing, clearly warn the connecting user that mailbox contents synchronized into the app will be visible to all authenticated users and that any admin can send as that mailbox. A dedicated sourcing mailbox is recommended. |
+| FR-MBX-09 | Admins and standard users can view shared mailboxes and their synchronized messages, threads, and attachments. Admins can compose and send price and catalog requests and reply using any connected mailbox; standard users cannot send or reply. The server enforces these permissions. |
+| FR-MBX-10 | Show requests and their replies in a shared conversation view linked to the supplier where known, including mailbox, sender, recipients, timestamps, and delivery or sync errors. Track whether a request was sent and whether a reply was received; do not mark a request sent until the provider confirms acceptance. Avoid duplicate sends on retries and surface uncertain outcomes for review. |
+| FR-MBX-11 | Record who connected each mailbox. Admins can disconnect a mailbox; disconnecting stops sync and sending and revokes provider access where supported. Show connection, authorization, and sync failures to admins. Log connection, disconnection, message views, sends, replies, and attachment downloads without logging credentials or message contents. |
 
-### 7.2 Security & Auto-Update Guardrails
+### 7.2 Ingestion Pipeline
+
+| ID | Requirement |
+|---|---|
+| FR-MBX-02 | A BullMQ scheduled worker synchronizes incoming and sent messages (or processes webhook notifications) on a configurable interval. Use a provider cursor or equivalent and a mailbox-scoped provider message ID to make processing idempotent without relying on unread state. |
+| FR-MBX-03 | **Sender matching:** Match the message's `From` address case-insensitively against `SupplierContact.email` as a routing hint, not proof of identity. If multiple suppliers share a contact email (or no contact matches), do not guess—stage the email in an **"Unassigned Inbox Imports"** queue for admin triage. |
+| FR-MBX-04 | **Attachment processing:** Filter attachments for `.csv`, `.xlsx`, `.xls` (respecting size and zip-bomb limits from `FR-PRC-03`). Save valid attachments privately as `SupplierAsset` records for the matched supplier and run the Stage 3 deterministic parser + matching engine. |
+| FR-MBX-12 | Admins can review and explicitly add a received PDF catalog to the supplier's catalogs using existing PDF validation and private storage rules. Receiving an attachment alone does not create a catalog or products. |
+
+### 7.3 Security & Auto-Update Guardrails
 
 Email `From` headers can be spoofed, and supplier spreadsheets can contain
 formatting mistakes (e.g., carton price instead of unit price). Therefore:
@@ -238,7 +255,11 @@ model SupplierSkuPrice {
 ```
 
 **Phase 2 addition (Mailbox API only):**
-- `PriceListImportInbox` (tracks `providerMessageId` unique, `senderEmail`,
+- Connected mailbox records (provider, account identifier, connecting user,
+  connection status, sync cursor, and encrypted token reference or ciphertext).
+- Shared conversation and message records (mailbox-scoped provider IDs, optional
+  supplier link, participants, timestamps, request/reply state, and send status).
+- `PriceListImportInbox` (tracks mailbox-scoped `providerMessageId`, `senderEmail`,
   `subject`, `receivedAt`, `supplierId?`, `assetId`, `status`
   `pending_review | applied | auto_applied | dismissed | failed`, `parsedPreview`
   JSON, `summary` JSON).
@@ -265,6 +286,18 @@ responses.
 | `POST /suppliers/:supplierId/price-request/draft` | Admin | Body: `{ productIds, contactIds?, language, tone, options, polishWithAi? }`. Returns generated subject, plain/HTML body, and `mailto:` URI. Audits draft generation. |
 | `POST /suppliers/:supplierId/price-request/template` | Admin | Body: `{ productIds, format: "xlsx" \| "csv" }`. Streams a pre-filled supplier price-request spreadsheet. |
 
+### Phase 2 — Shared Mailboxes
+| Method & Path | Access | Behavior |
+|---|---|---|
+| `POST /mailboxes/connect` | Authenticated | Starts the user's provider authorization after the sharing warning. |
+| `GET /mailboxes/oauth/callback` | Authenticated | Validates the OAuth state and completes the connection server-side. |
+| `GET /mailboxes` | Authenticated | Lists shared mailboxes and connection status without credentials. |
+| `DELETE /mailboxes/:mailboxId` | Admin | Disconnects the mailbox and stops its sync and sending. |
+| `GET /mailboxes/:mailboxId/conversations` | Authenticated | Lists shared supplier conversations and request status. |
+| `GET /mailboxes/:mailboxId/conversations/:conversationId` | Authenticated | Returns the conversation and its messages; audits views. |
+| `POST /mailboxes/:mailboxId/messages` | Admin | Sends a price or catalog request through the selected mailbox. |
+| `POST /mailboxes/:mailboxId/conversations/:conversationId/replies` | Admin | Sends a reply through the selected mailbox. |
+
 ### Stages 3 & 4 — Price List Analysis & Supplier SKU Price Book
 | Method & Path | Access | Behavior |
 |---|---|---|
@@ -286,7 +319,8 @@ Per repository conventions, discuss and approve before adding:
   - `exceljs` (pure JS, supports `.xlsx` read + write for both Stage 2 request templates and Stage 3 imports, actively maintained) and `csv-parse` (streaming RFC 4180 CSV parser).
   - *Note on legacy `.xls`:* `exceljs` handles `.xlsx` and `.csv`; if legacy binary `.xls` is required, either convert/reject with a clear message or evaluate a safe `.xls` parser.
 - **Phase 2 Mailbox API (Server):**
-  - Microsoft Graph (`@microsoft/microsoft-graph-client` or direct `fetch` with OAuth2 client credentials) or Gmail API (`googleapis`) — decide based on which mail provider your team uses.
+  - Zoho Mail REST API with server-side OAuth2. Evaluate any additional
+    dependencies before adding them; Microsoft Graph and Gmail are future options.
 
 ---
 
@@ -298,4 +332,4 @@ Per repository conventions, discuss and approve before adding:
 | **Phase 1B (Price List Import)** | Excel/CSV upload → column mapping → SKU matching & diff preview → transactional price update + Price Book upsert. | Eliminates manual price entry from supplier spreadsheets while preserving unmatched SKUs. |
 | **Phase 1C (Email & Request Sheet)** | Price Request Composer (EN/FR templates, WeChat/email copy, `.eml`, pre-filled `.xlsx`/`.csv` request sheet, optional Gemini polish). | Cuts email-writing time and gets cleaner spreadsheets back from suppliers. |
 | **Phase 1D (Catalog Page AI + Images)** | On-demand page-range Gemini extraction + candidate image cropping + bulk product creation inside `CatalogWorkspace`. | Turns browsing a PDF catalog into 1-click multi-product capture with images. |
-| **Phase 2 (Mailbox API)** | Polling/webhook worker matching `SupplierContact.email` → automatic parsing into Pending Price Imports inbox + optional guarded auto-apply. | Closes the loop automatically when suppliers reply with price lists. |
+| **Phase 2 (Shared Mailboxes)** | User-connected Zoho mailboxes shared with all users; admin requests and replies; supplier conversation tracking; attachment review and price-list ingestion with optional guarded auto-apply. | Keeps supplier conversations visible to the team and closes the loop on price and catalog requests. |
