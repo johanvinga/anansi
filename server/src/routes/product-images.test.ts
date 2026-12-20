@@ -48,6 +48,10 @@ describe("product images", () => {
     return request(app.server).put(`/api/v1/products/${productId}/image`)
       .set(unsafeHeaders(cookie)).attach("file", buffer, { filename: "image", contentType: mime });
   }
+  function uploadToCollection(cookie: string, buffer: Buffer, mime: string) {
+    return request(app.server).post(`/api/v1/products/${productId}/images`)
+      .set(unsafeHeaders(cookie)).attach("file", buffer, { filename: "image", contentType: mime });
+  }
 
   it.each(["image/png", "image/jpeg", "image/webp"] as const)("uploads and serves validated %s privately", async (mime) => {
     expect((await upload(reader, image(mime), mime)).status).toBe(403);
@@ -67,11 +71,11 @@ describe("product images", () => {
 
   it("preserves the current image when replacement is invalid and queues removed files for cleanup", async () => {
     expect((await upload(admin, image("image/png"), "image/png")).status).toBe(200);
-    const previous = await db.productImage.findUniqueOrThrow({ where: { productId } });
+    const previous = await db.productImage.findFirstOrThrow({ where: { productId } });
     expect((await upload(admin, image("image/png"), "image/jpeg")).status).toBe(400);
     expect((await upload(admin, Buffer.from("not an image"), "image/png")).status).toBe(400);
     expect((await upload(admin, Buffer.alloc(5 * 1024 * 1024 + 1), "image/png")).status).toBe(413);
-    expect((await db.productImage.findUniqueOrThrow({ where: { productId } })).storageKey).toBe(previous.storageKey);
+    expect((await db.productImage.findFirstOrThrow({ where: { productId } })).storageKey).toBe(previous.storageKey);
     expect((await request(app.server).delete(`/api/v1/products/${productId}/image`).set(unsafeHeaders(reader))).status).toBe(403);
     const removed = await request(app.server).delete(`/api/v1/products/${productId}/image`).set(unsafeHeaders(admin));
     expect(removed.status).toBe(204);
@@ -85,7 +89,7 @@ describe("product images", () => {
 
   it("retries failed cleanup without losing its durable record", async () => {
     expect((await upload(admin, image("image/png"), "image/png")).status).toBe(200);
-    const previous = await db.productImage.findUniqueOrThrow({ where: { productId } });
+    const previous = await db.productImage.findFirstOrThrow({ where: { productId } });
     const replaced = await upload(admin, image("image/jpeg"), "image/jpeg");
     expect(replaced.status).toBe(200);
     expect(replaced.headers["x-storage-cleanup"]).toBe("pending");
@@ -98,8 +102,41 @@ describe("product images", () => {
     await processStoredFileCleanup(db, storage, app.log);
     expect(await db.storedFileCleanup.findUnique({ where: { storageKey: previous.storageKey } })).toBeNull();
     expect(await storage.exists(previous.storageKey)).toBe(false);
-    const current = await db.productImage.findUniqueOrThrow({ where: { productId } });
+    const current = await db.productImage.findFirstOrThrow({ where: { productId } });
     expect((await request(app.server).delete(`/api/v1/products/${productId}`).set(unsafeHeaders(admin))).status).toBe(204);
     expect(await db.storedFileCleanup.findUnique({ where: { storageKey: current.storageKey } })).not.toBeNull();
+  });
+
+  it("adds, serves, replaces, and removes images independently in the collection", async () => {
+    expect((await uploadToCollection(reader, image("image/png"), "image/png")).status).toBe(403);
+    const firstUpload = await uploadToCollection(admin, image("image/png"), "image/png");
+    const secondUpload = await uploadToCollection(admin, image("image/jpeg"), "image/jpeg");
+    expect(firstUpload.status).toBe(201);
+    expect(secondUpload.status).toBe(201);
+    const first = firstUpload.body.image as { id: string; mimeType: string; sizeBytes: number };
+    const second = secondUpload.body.image as { id: string; mimeType: string; sizeBytes: number };
+    expect(first.id).not.toBe(second.id);
+
+    const list = await request(app.server).get(`/api/v1/products/${productId}/images`).set("Cookie", reader);
+    expect(list.status).toBe(200);
+    expect(list.body.images.map((item: { id: string }) => item.id)).toEqual([first.id, second.id]);
+    const detail = await request(app.server).get(`/api/v1/products/${productId}`).set("Cookie", reader);
+    expect(detail.body.product.images).toHaveLength(2);
+    expect(JSON.stringify(detail.body)).not.toContain("storageKey");
+
+    const previous = await db.productImage.findUniqueOrThrow({ where: { id: first.id } });
+    const replacement = await request(app.server).put(`/api/v1/products/${productId}/images/${first.id}`)
+      .set(unsafeHeaders(admin)).attach("file", image("image/webp"), { filename: "replacement", contentType: "image/webp" });
+    expect(replacement.status).toBe(200);
+    expect(replacement.body.image).toMatchObject({ id: first.id, mimeType: "image/webp" });
+    expect(await db.productImage.findUniqueOrThrow({ where: { id: second.id } })).toMatchObject({ mimeType: "image/jpeg" });
+    expect(await db.storedFileCleanup.findUnique({ where: { storageKey: previous.storageKey } })).not.toBeNull();
+
+    const read = await request(app.server).get(`/api/v1/products/${productId}/images/${second.id}`).set("Cookie", reader);
+    expect(read.status).toBe(200);
+    expect(read.headers["content-type"]).toBe("image/jpeg");
+    expect((await request(app.server).delete(`/api/v1/products/${productId}/images/${second.id}`).set(unsafeHeaders(reader))).status).toBe(403);
+    expect((await request(app.server).delete(`/api/v1/products/${productId}/images/${second.id}`).set(unsafeHeaders(admin))).status).toBe(204);
+    expect(await db.productImage.findMany({ where: { productId }, select: { id: true } })).toEqual([{ id: first.id }]);
   });
 });

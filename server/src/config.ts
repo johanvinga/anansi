@@ -1,6 +1,11 @@
 import { z } from "zod";
 import { isCurrencyCode } from "./lib/currency.js";
 
+const optionalPositiveNumber = z.preprocess(
+  (value) => value === undefined || value === "" ? undefined : Number(value),
+  z.number().positive().finite().optional(),
+);
+
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL is required"),
   REDIS_URL: z.url().default("redis://127.0.0.1:6379"),
@@ -22,6 +27,15 @@ const envSchema = z.object({
     .positive()
     .max(2)
     .default(1),
+  BRANDED_CATALOG_CLOUD_ENABLED: z.enum(["true", "false"]).default("false"),
+  BRANDED_CATALOG_PROVIDER_TERMS_CONFIRMED: z.enum(["true", "false"]).default("false"),
+  BRANDED_CATALOG_QUALITY_BENCHMARK_PASSED: z.enum(["true", "false"]).default("false"),
+  BRANDED_CATALOG_COST_PER_PAGE_USD: optionalPositiveNumber,
+  BRANDED_CATALOG_MAX_COST_USD: optionalPositiveNumber,
+  BRANDED_CATALOG_INPUT_COST_PER_MILLION_TOKENS_USD: optionalPositiveNumber,
+  BRANDED_CATALOG_OUTPUT_COST_PER_MILLION_TOKENS_USD: optionalPositiveNumber,
+  BRANDED_CATALOG_MAX_PAGES: z.coerce.number().int().positive().max(500).default(300),
+  BRANDED_CATALOG_MAX_MB: z.coerce.number().positive().default(150),
   SESSION_SECRET: z
     .string()
     .min(32, "SESSION_SECRET must be at least 32 characters"),
@@ -60,6 +74,13 @@ export interface AppConfig {
   catalogExtractionMaxPages: number;
   catalogExtractionMaxMb: number;
   catalogExtractionConcurrency: number;
+  brandedCatalogEnabled: boolean;
+  brandedCatalogCostPerPageUsd: number | null;
+  brandedCatalogMaxCostUsd: number | null;
+  brandedCatalogInputCostPerMillionTokensUsd: number | null;
+  brandedCatalogOutputCostPerMillionTokensUsd: number | null;
+  brandedCatalogMaxPages: number;
+  brandedCatalogMaxMb: number;
   sessionSecret: string;
   sessionIdleMinutes: number;
   uploadDir: string;
@@ -93,6 +114,20 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   if (e.GEMINI_BATCH_ENABLED === "true" && e.CATALOG_EXTRACTION_ENABLED !== "true") {
     throw new Error("Invalid configuration: GEMINI_BATCH_ENABLED=true requires CATALOG_EXTRACTION_ENABLED=true");
   }
+  if (e.BRANDED_CATALOG_CLOUD_ENABLED === "true") {
+    const missing = [
+      ["BRANDED_CATALOG_PROVIDER_TERMS_CONFIRMED", e.BRANDED_CATALOG_PROVIDER_TERMS_CONFIRMED === "true"],
+      ["BRANDED_CATALOG_QUALITY_BENCHMARK_PASSED", e.BRANDED_CATALOG_QUALITY_BENCHMARK_PASSED === "true"],
+      ["GEMINI_API_KEY", Boolean(e.GEMINI_API_KEY.trim())],
+      ["BRANDED_CATALOG_COST_PER_PAGE_USD", e.BRANDED_CATALOG_COST_PER_PAGE_USD !== undefined],
+      ["BRANDED_CATALOG_MAX_COST_USD", e.BRANDED_CATALOG_MAX_COST_USD !== undefined],
+      ["BRANDED_CATALOG_INPUT_COST_PER_MILLION_TOKENS_USD", e.BRANDED_CATALOG_INPUT_COST_PER_MILLION_TOKENS_USD !== undefined],
+      ["BRANDED_CATALOG_OUTPUT_COST_PER_MILLION_TOKENS_USD", e.BRANDED_CATALOG_OUTPUT_COST_PER_MILLION_TOKENS_USD !== undefined],
+    ].filter(([, available]) => !available).map(([name]) => name);
+    if (missing.length > 0) {
+      throw new Error(`Invalid configuration: BRANDED_CATALOG_CLOUD_ENABLED=true requires ${missing.join(", ")}`);
+    }
+  }
   if (e.STORAGE_BACKEND === "r2") {
     const missing = [
       ["R2_ENDPOINT", e.R2_ENDPOINT],
@@ -119,6 +154,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     catalogExtractionMaxPages: e.CATALOG_EXTRACTION_MAX_PAGES,
     catalogExtractionMaxMb: e.CATALOG_EXTRACTION_MAX_MB,
     catalogExtractionConcurrency: e.CATALOG_EXTRACTION_CONCURRENCY,
+    brandedCatalogEnabled: e.BRANDED_CATALOG_CLOUD_ENABLED === "true",
+    brandedCatalogCostPerPageUsd: e.BRANDED_CATALOG_COST_PER_PAGE_USD ?? null,
+    brandedCatalogMaxCostUsd: e.BRANDED_CATALOG_MAX_COST_USD ?? null,
+    brandedCatalogInputCostPerMillionTokensUsd: e.BRANDED_CATALOG_INPUT_COST_PER_MILLION_TOKENS_USD ?? null,
+    brandedCatalogOutputCostPerMillionTokensUsd: e.BRANDED_CATALOG_OUTPUT_COST_PER_MILLION_TOKENS_USD ?? null,
+    brandedCatalogMaxPages: e.BRANDED_CATALOG_MAX_PAGES,
+    brandedCatalogMaxMb: e.BRANDED_CATALOG_MAX_MB,
     sessionSecret: e.SESSION_SECRET,
     sessionIdleMinutes: e.SESSION_IDLE_MINUTES,
     uploadDir: e.UPLOAD_DIR,

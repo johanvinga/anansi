@@ -60,7 +60,7 @@ export async function resetDatabase(db: Database): Promise<void> {
   await db.$transaction(async (tx) => {
     await tx.$executeRawUnsafe("ALTER TABLE audit_logs DISABLE TRIGGER USER");
     await tx.$executeRawUnsafe(
-      "TRUNCATE stored_file_cleanup, audit_logs, sessions, pinned_items, shared_items, supplier_contacts, product_attribute_values, product_tags, catalog_tags, supplier_tags, catalog_extraction_jobs, catalogs, supplier_assets, products, attribute_options, attribute_fields, attribute_sets, suppliers, tags, users CASCADE",
+      "TRUNCATE stored_file_cleanup, audit_logs, sessions, pinned_items, shared_items, supplier_contacts, product_attribute_values, product_tags, catalog_tags, supplier_tags, catalog_extraction_jobs, branded_catalog_pages, branded_catalog_products, branded_catalogs, product_code_reservations, brand_profiles, catalogs, supplier_assets, products, attribute_options, attribute_fields, attribute_sets, suppliers, tags, users CASCADE",
     );
     await tx.$executeRawUnsafe("ALTER TABLE audit_logs ENABLE TRIGGER USER");
   });

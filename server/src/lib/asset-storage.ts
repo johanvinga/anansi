@@ -11,10 +11,11 @@ export interface AssetStorage {
   remove(key: string, options?: { signal: AbortSignal }): Promise<void>;
 }
 
-const STORAGE_KEY_PATTERN = /^(?:(?:assets\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})|(?:(?:catalogs\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf)|(?:images\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))$/;
+const STORAGE_KEY_PATTERN = /^(?:(?:assets|images)\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:(?:catalogs\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf)|branded-catalogs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:pdf|products\.csv|products-with-sku\.csv|report\.csv|logo)|branded-catalogs\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:pdf|products\.csv|products-with-sku\.csv|report\.csv))$/;
+const CATALOG_STORAGE_KEY_PATTERN = /^(?:catalogs\/)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.pdf$/;
 
 export function isCatalogStorageKey(key: string): boolean {
-  return key.endsWith(".pdf") && STORAGE_KEY_PATTERN.test(key);
+  return CATALOG_STORAGE_KEY_PATTERN.test(key);
 }
 
 export function assertValidStorageKey(key: string): void {

@@ -118,6 +118,19 @@ describe("suppliers and tags", () => {
       expect(res.body.supplier.street).toBeNull();
     });
 
+    it("normalizes supplier product-code prefixes and rejects case-insensitive duplicates", async () => {
+      const created = await createSupplier({ name: "Acme", productCodePrefix: " acme " });
+      expect(created.status).toBe(201);
+      expect(created.body.supplier.productCodePrefix).toBe("ACME");
+
+      const duplicate = await createSupplier({ name: "Other", productCodePrefix: "acme" });
+      expect(duplicate.status).toBe(409);
+      expect(duplicate.body.error.code).toBe("CONFLICT");
+
+      const invalid = await createSupplier({ name: "Invalid Prefix", productCodePrefix: "ACME-1" });
+      expect(invalid.status).toBe(400);
+    });
+
     it("returns 400 when the name is missing or too long", async () => {
       const missing = await createSupplier({ city: "Nowhere" });
       expect(missing.status).toBe(400);

@@ -62,13 +62,21 @@ const listInclude = {
   supplier: { select: { id: true, name: true } },
   attributeSet: { select: { id: true, nameEn: true, nameFr: true } },
   tags: { include: { tag: true } },
-  image: true,
+  images: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
   sourceCatalog: { select: { id: true, name: true, version: true } },
 } satisfies Prisma.ProductInclude;
 
 const detailInclude = {
   ...listInclude,
   values: { include: { field: { include: { sets: true } }, option: true } },
+  brandedCatalogProducts: {
+    select: {
+      brandedCatalogId: true,
+      sourcePageNumbers: true,
+      generatedPageNumbers: true,
+      brandedCatalog: { select: { id: true, version: true, pdfStorageKey: true } },
+    },
+  },
 } satisfies Prisma.ProductInclude;
 
 type ListRow = Prisma.ProductGetPayload<{ include: typeof listInclude }>;
@@ -84,10 +92,21 @@ function toProductSummary(row: ListRow) {
       ? { en: row.productTypeEn ?? row.productTypeFr ?? "", fr: row.productTypeFr ?? row.productTypeEn ?? "" }
       : null,
     supplierSku: row.supplierSku,
+    productCode: row.productCode,
     minQuantity: row.minQuantity,
     cost: row.cost?.toFixed(2) ?? null,
     currency: row.currency,
-    image: row.image ? { mimeType: row.image.mimeType, sizeBytes: row.image.sizeBytes } : null,
+    images: row.images.map((image) => ({
+      id: image.id,
+      mimeType: image.mimeType,
+      sizeBytes: Number(image.sizeBytes),
+      sourceCatalogId: image.sourceCatalogId,
+      sourcePageNumber: image.sourcePageNumber,
+      createdAt: image.createdAt.toISOString(),
+    })),
+    image: row.images[0]
+      ? { mimeType: row.images[0].mimeType, sizeBytes: Number(row.images[0].sizeBytes) }
+      : null,
     catalogSource: row.sourceCatalog
       ? {
           id: row.sourceCatalog.id,
@@ -129,6 +148,14 @@ function toProductDetail(row: DetailRow) {
         value: fromValueColumns(value.field.dataType as AttributeDataType, value),
         optionLabel: value.option ? { en: value.option.labelEn, fr: value.option.labelFr } : null,
       })),
+    brandedCatalogReferences: row.brandedCatalogProducts
+      .filter((reference) => reference.brandedCatalog.pdfStorageKey !== null && reference.generatedPageNumbers.length > 0)
+      .map((reference) => ({
+        brandedCatalogId: reference.brandedCatalog.id,
+        version: reference.brandedCatalog.version,
+        sourcePageNumbers: [...reference.sourcePageNumbers].sort((a, b) => a - b),
+        generatedPageNumbers: [...reference.generatedPageNumbers].sort((a, b) => a - b),
+      })),
   };
 }
 
@@ -145,6 +172,7 @@ function snapshotOf(row: DetailRow): Record<string, unknown> {
     "description.en": row.descriptionEn,
     "description.fr": row.descriptionFr,
     supplierSku: row.supplierSku,
+    productCode: row.productCode,
     minQuantity: row.minQuantity,
     cost: row.cost?.toFixed(2) ?? null,
     currency: row.currency,
@@ -178,8 +206,8 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 async function assertSkuAvailable(db: Database | Tx, supplierId: string, sku: string, exceptId?: string) {
-  const match = await db.product.findUnique({
-    where: { supplierId_skuKey: { supplierId, skuKey: nameKeyOf(sku) } },
+  const match = await db.product.findFirst({
+    where: { supplierId, skuKey: nameKeyOf(sku) },
     select: { id: true },
   });
   if (match && match.id !== exceptId) throw duplicateSku();
@@ -482,7 +510,7 @@ export async function deleteProduct(db: Database, request: AuditRequestContext, 
   return db.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM products WHERE id = ${id}::uuid FOR UPDATE`;
     const existing = await loadDetail(tx, id);
-    if (existing.image) await queueStoredFileRemoval(tx, existing.image.storageKey);
+    for (const image of existing.images) await queueStoredFileRemoval(tx, image.storageKey);
     // Attribute values are removed by the database cascade (SPEC §8.3).
     await tx.pinnedItem.deleteMany({ where: { itemType: "product", itemId: id } });
     await tx.sharedItem.deleteMany({ where: { itemType: "product", itemId: id } });
@@ -494,6 +522,6 @@ export async function deleteProduct(db: Database, request: AuditRequestContext, 
       entityId: id,
       changes: diffFields(snapshotOf(existing), {}),
     });
-    return existing.image !== null;
+    return existing.images.length > 0;
   });
 }

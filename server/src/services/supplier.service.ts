@@ -22,6 +22,7 @@ export interface SupplierInput {
   postalCode?: string | null | undefined;
   country?: string | null | undefined;
   website?: string | null | undefined;
+  productCodePrefix?: string | null | undefined;
   tags?: string[] | undefined;
 }
 
@@ -58,6 +59,7 @@ function toSupplierDto(row: SupplierRow, derivedTags: TagRefDto[] = []) {
     postalCode: row.postalCode,
     country: row.country,
     website: row.website,
+    productCodePrefix: row.productCodePrefix,
     tags: [...effective.values()].sort((a, b) => a.name.en.localeCompare(b.name.en)),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -103,6 +105,7 @@ function snapshotOf(row: SupplierRow): Record<string, unknown> {
     postalCode: row.postalCode,
     country: row.country,
     website: row.website,
+    productCodePrefix: row.productCodePrefix,
     tags: row.tags.map((link) => link.tag.nameEn).sort(),
   };
 }
@@ -113,6 +116,21 @@ async function assertNameAvailable(db: Database | Prisma.TransactionClient, name
   const match = await db.supplier.findUnique({ where: { nameKey: nameKeyOf(name) } });
   if (match && match.id !== exceptId) {
     throw duplicateName();
+  }
+}
+
+async function assertProductCodePrefixAvailable(
+  db: Database | Prisma.TransactionClient,
+  prefix: string | null | undefined,
+  exceptId?: string,
+) {
+  if (!prefix) return;
+  const match = await db.supplier.findFirst({
+    where: { productCodePrefix: { equals: prefix, mode: "insensitive" } },
+    select: { id: true },
+  });
+  if (match && match.id !== exceptId) {
+    throw errors.conflict("This product-code prefix is already assigned to another supplier.");
   }
 }
 
@@ -181,6 +199,7 @@ export async function createSupplier(
   input: SupplierInput,
 ): Promise<SupplierDto> {
   await assertNameAvailable(db, input.name);
+  await assertProductCodePrefixAvailable(db, input.productCodePrefix);
   try {
     return await db.$transaction(async (tx) => {
       const tagIds = await resolveTagIds(tx, request, input.tags ?? []);
@@ -194,6 +213,7 @@ export async function createSupplier(
           postalCode: input.postalCode ?? null,
           country: input.country ?? null,
           website: input.website ?? null,
+          productCodePrefix: input.productCodePrefix?.toUpperCase() ?? null,
           createdById: request.actor.userId,
           tags: { create: tagIds.map((tagId) => ({ tagId })) },
         },
@@ -210,7 +230,12 @@ export async function createSupplier(
       return toSupplierDto(row);
     });
   } catch (error) {
-    if (isUniqueViolation(error)) throw duplicateName();
+    if (isUniqueViolation(error)) {
+      if (input.productCodePrefix) {
+        throw errors.conflict("This product-code prefix is already assigned to another supplier.");
+      }
+      throw duplicateName();
+    }
     throw error;
   }
 }
@@ -226,6 +251,7 @@ export async function updateSupplier(
   input: SupplierInput,
 ): Promise<SupplierDto> {
   await assertNameAvailable(db, input.name, id);
+  await assertProductCodePrefixAvailable(db, input.productCodePrefix, id);
   try {
     return await db.$transaction(async (tx) => {
       const existing = await tx.supplier.findUnique({ where: { id }, include: detailInclude });
@@ -250,6 +276,7 @@ export async function updateSupplier(
           postalCode: input.postalCode ?? null,
           country: input.country ?? null,
           website: input.website ?? null,
+          productCodePrefix: input.productCodePrefix?.toUpperCase() ?? null,
         },
         include: detailInclude,
       });
@@ -268,7 +295,12 @@ export async function updateSupplier(
       return toSupplierDto(row, inherited.get(id));
     });
   } catch (error) {
-    if (isUniqueViolation(error)) throw duplicateName();
+    if (isUniqueViolation(error)) {
+      if (input.productCodePrefix) {
+        throw errors.conflict("This product-code prefix is already assigned to another supplier.");
+      }
+      throw duplicateName();
+    }
     throw error;
   }
 }
@@ -291,6 +323,7 @@ export async function deleteSupplier(
         _count: { select: { contacts: true } },
         assets: { select: { storageKey: true } },
         catalogs: { select: { id: true } },
+        brandedCatalogs: { select: { id: true, version: true, status: true } },
       },
     });
     if (!existing) throw errors.notFound("Supplier");
@@ -299,6 +332,12 @@ export async function deleteSupplier(
     if (productCount > 0) {
       throw errors.conflict(
         `This supplier has ${productCount} product(s). Delete or reassign them before deleting the supplier.`,
+      );
+    }
+    if (existing.brandedCatalogs.length > 0) {
+      const versions = existing.brandedCatalogs.map(({ id: versionId, version }) => `v${version} (${versionId})`).join(", ");
+      throw errors.conflict(
+        `This supplier has branded catalog version(s): ${versions}. Delete those versions before deleting the supplier.`,
       );
     }
 

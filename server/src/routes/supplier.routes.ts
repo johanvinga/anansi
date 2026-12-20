@@ -25,6 +25,10 @@ interface Guards {
 }
 
 const optionalText = (max: number) => z.string().trim().max(max).nullish();
+const productCodePrefix = z.preprocess(
+  (value) => typeof value === "string" ? value.trim().toUpperCase() || null : value,
+  z.string().regex(/^[A-Z0-9]{1,32}$/, "Use 1-32 letters or digits.").nullable().optional(),
+);
 
 const supplierBodySchema = z.object({
   name: z.string().trim().min(1, "Name is required.").max(200),
@@ -34,6 +38,7 @@ const supplierBodySchema = z.object({
   postalCode: optionalText(20),
   country: optionalText(100),
   website: optionalText(500),
+  productCodePrefix,
   tags: z.array(uuidSchema).max(50).optional(),
 });
 

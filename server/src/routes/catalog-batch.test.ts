@@ -129,6 +129,31 @@ describe("gemini batch populate", () => {
     expect(forbidden.status).toBe(403);
   });
 
+  it("allows up to 2000 catalogs in batch mode while keeping immediate mode capped at 500", async () => {
+    const ids = (count: number) => Array.from({ length: count }, (_, index) =>
+      `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`);
+
+    const batchAtLimit = await request(app.server)
+      .post("/api/v1/catalogs/populate")
+      .set(unsafeHeaders(adminCookie))
+      .send({ catalogIds: [catalogId, ...ids(1999)], mode: "batch" });
+    expect(batchAtLimit.status).toBe(200);
+    expect(batchAtLimit.body.runId).toBeTruthy();
+    expect(batchAtLimit.body.results).toHaveLength(2000);
+
+    const batchOverLimit = await request(app.server)
+      .post("/api/v1/catalogs/populate")
+      .set(unsafeHeaders(adminCookie))
+      .send({ catalogIds: ids(2001), mode: "batch" });
+    expect(batchOverLimit.status).toBe(400);
+
+    const immediateOverLimit = await request(app.server)
+      .post("/api/v1/catalogs/populate")
+      .set(unsafeHeaders(adminCookie))
+      .send({ catalogIds: ids(501), mode: "immediate" });
+    expect(immediateOverLimit.status).toBe(400);
+  });
+
   it("creates a batch run with chunked jobs and audits the submission", async () => {
     const startAuditsBefore = await db.auditLog.count({ where: { action: "CATALOG_ANALYSIS_START", entityId: catalogId } });
     const response = await request(app.server)

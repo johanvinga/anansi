@@ -8,6 +8,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { Database } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
+import { safeErrorDetails } from "../lib/safe-error-details.js";
 import { nameKeyOf } from "../lib/text.js";
 import { autoApplyCatalogAnalysis } from "./catalog-auto-populate.service.js";
 import { resolveCatalogTagName, type CatalogTagDictionaryRow } from "./catalog-tag-matching.js";
@@ -675,37 +676,13 @@ function providerError(error: unknown): Error {
   return new Error("Gemini request failed. Check model availability and the network connection.");
 }
 
-const safeErrorNames = new Set(["Error", "TypeError", "AbortError", "TimeoutError", "ApiError", "GeminiRateLimitError"]);
-const safeErrorCodes = new Set([
-  "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "ECONNREFUSED", "ETIMEDOUT", "EHOSTUNREACH", "ENETUNREACH",
-  "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET",
-  "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "DEPTH_ZERO_SELF_SIGNED_CERT",
-  "SELF_SIGNED_CERT_IN_CHAIN", "ERR_TLS_CERT_ALTNAME_INVALID",
-]);
-
 function logAnalysisFailure(
   log: Pick<FastifyBaseLogger, "error"> | undefined,
   extractionJobId: string | undefined,
   stage: string,
   error: unknown,
 ): void {
-  const details: { extractionJobId?: string; stage: string; errorName?: string; status?: number; code?: string } = {
-    extractionJobId, stage,
-  };
-  let current = error;
-  for (let depth = 0; depth < 5 && typeof current === "object" && current !== null; depth++) {
-    if ("name" in current && typeof current.name === "string" && safeErrorNames.has(current.name)) {
-      details.errorName ??= current.name;
-    }
-    if ("status" in current && typeof current.status === "number" && Number.isInteger(current.status) && current.status >= 100 && current.status <= 599) {
-      details.status ??= current.status;
-    }
-    if ("code" in current && typeof current.code === "string" && safeErrorCodes.has(current.code)) {
-      details.code ??= current.code;
-    }
-    current = "cause" in current ? current.cause : undefined;
-  }
-  log?.error(details, "Catalog analysis operation failed");
+  log?.error({ extractionJobId, stage, ...safeErrorDetails(error) }, "Catalog analysis operation failed");
 }
 
 function logTokenUsage(

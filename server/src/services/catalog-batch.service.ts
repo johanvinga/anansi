@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { appendFile, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -6,7 +7,7 @@ import type { CatalogBatchChunk, CatalogBatchRun } from "../generated/prisma/cli
 import type { Database } from "../db.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
 import { listResponse, skipTake, type Page, type PageRequest } from "../lib/pagination.js";
-import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "./audit.service.js";
+import { AuditAction, diffFields, recordAudit, recordAuditMany, type AuditRequestContext } from "./audit.service.js";
 import type { CatalogExtractionQueue } from "./catalog-extraction.queue.js";
 import {
   buildSupplierParts,
@@ -88,27 +89,6 @@ function chunkify<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
-/** Prompts a catalog lacks that have no pending or running analysis job (interactive or batch). */
-async function startableBatchPrompts(db: Database, catalogId: string): Promise<{ missing: AnalysisPrompt[]; startable: AnalysisPrompt[] } | null> {
-  const catalog = await db.catalog.findUnique({
-    where: { id: catalogId },
-    select: { supplierId: true, _count: { select: { tags: true } } },
-  });
-  if (!catalog) return null;
-  const missing: AnalysisPrompt[] = [];
-  if (!catalog.supplierId) missing.push("supplier");
-  if (catalog._count.tags === 0) missing.push("tags");
-  const startable: AnalysisPrompt[] = [];
-  for (const prompt of missing) {
-    const active = await db.catalogExtractionJob.findFirst({
-      where: { catalogId, prompt, status: { in: ["queued", "processing"] } },
-      select: { id: true },
-    });
-    if (!active) startable.push(prompt);
-  }
-  return { missing, startable };
-}
-
 /**
  * Creates a Gemini Batch run for the catalogs that still miss a supplier or tags (FR cost-optimized
  * bulk populate). Catalogs with an analysis already pending anywhere are skipped. Returns the same
@@ -120,17 +100,37 @@ export async function createBatchPopulateRun(
   catalogIds: string[],
   queue: CatalogExtractionQueue,
 ): Promise<{ runId: string | null; results: PopulateCatalogResult[] }> {
+  const uniqueIds = [...new Set(catalogIds)];
+  const [catalogs, activeJobs] = await Promise.all([
+    deps.db.catalog.findMany({
+      where: { id: { in: uniqueIds } },
+      select: { id: true, supplierId: true, _count: { select: { tags: true } } },
+    }),
+    deps.db.catalogExtractionJob.findMany({
+      where: { catalogId: { in: uniqueIds }, status: { in: ["queued", "processing"] } },
+      select: { catalogId: true, prompt: true },
+    }),
+  ]);
+  const catalogById = new Map(catalogs.map((catalog) => [catalog.id, catalog]));
+  const activeKeys = new Set(activeJobs.map((job) => `${job.catalogId}:${job.prompt}`));
+
   const results: PopulateCatalogResult[] = [];
   const planned: { catalogId: string; prompts: AnalysisPrompt[] }[] = [];
-  for (const catalogId of new Set(catalogIds)) {
-    const plan = await startableBatchPrompts(deps.db, catalogId);
-    if (!plan || plan.missing.length === 0) {
+  for (const catalogId of uniqueIds) {
+    const catalog = catalogById.get(catalogId);
+    const missing: AnalysisPrompt[] = [];
+    if (catalog) {
+      if (!catalog.supplierId) missing.push("supplier");
+      if (catalog._count.tags === 0) missing.push("tags");
+    }
+    const startable = missing.filter((prompt) => !activeKeys.has(`${catalogId}:${prompt}`));
+    if (!catalog || missing.length === 0) {
       results.push({ catalogId, outcome: "complete" });
-    } else if (plan.startable.length === 0) {
+    } else if (startable.length === 0) {
       results.push({ catalogId, outcome: "running" });
     } else {
       results.push({ catalogId, outcome: "queued" });
-      planned.push({ catalogId, prompts: plan.startable });
+      planned.push({ catalogId, prompts: startable });
     }
   }
   if (planned.length === 0) return { runId: null, results };
@@ -152,39 +152,40 @@ export async function createBatchPopulateRun(
         totalJobs,
       },
     });
+    const chunkRows: { id: string; runId: string; prompt: AnalysisPrompt; sequence: number; status: "pending" }[] = [];
+    const jobRows: { catalogId: string; prompt: AnalysisPrompt; status: "queued"; stage: string; batchChunkId: string }[] = [];
     for (const prompt of ["supplier", "tags"] as const) {
       const chunks = chunkify(byPrompt[prompt], CHUNK_SIZES[prompt]);
       for (const [sequence, chunkCatalogIds] of chunks.entries()) {
-        const chunk = await tx.catalogBatchChunk.create({
-          data: { runId: created.id, prompt, sequence, status: "pending" },
-        });
-        if (sequence === 0) firstChunkIds.push(chunk.id);
+        const chunkId = randomUUID();
+        chunkRows.push({ id: chunkId, runId: created.id, prompt, sequence, status: "pending" });
+        if (sequence === 0) firstChunkIds.push(chunkId);
         for (const catalogId of chunkCatalogIds) {
-          await tx.catalogExtractionJob.create({
-            data: { catalogId, prompt, status: "queued", stage: "batch_pending", batchChunkId: chunk.id },
-          });
+          jobRows.push({ catalogId, prompt, status: "queued", stage: "batch_pending", batchChunkId: chunkId });
         }
       }
     }
+    await tx.catalogBatchChunk.createMany({ data: chunkRows });
+    await tx.catalogExtractionJob.createMany({ data: jobRows });
     await tx.catalog.updateMany({
       where: { id: { in: planned.map((item) => item.catalogId) } },
       data: { analysisStatus: "batch_queued" },
     });
-    for (const item of planned) {
-      await recordAudit(tx, request, {
+    await recordAuditMany(tx, request, [
+      ...planned.map((item) => ({
         action: AuditAction.CATALOG_ANALYSIS_START,
-        outcome: "success",
+        outcome: "success" as const,
         entityType: "Catalog",
         entityId: item.catalogId,
-      });
-    }
-    await recordAudit(tx, request, {
-      action: AuditAction.CATALOG_BATCH_SUBMIT,
-      outcome: "success",
-      entityType: "CatalogBatchRun",
-      entityId: created.id,
-      changes: diffFields({}, { catalogs: planned.length, jobs: totalJobs, mode: "batch" }),
-    });
+      })),
+      {
+        action: AuditAction.CATALOG_BATCH_SUBMIT,
+        outcome: "success" as const,
+        entityType: "CatalogBatchRun",
+        entityId: created.id,
+        changes: diffFields({}, { catalogs: planned.length, jobs: totalJobs, mode: "batch" }),
+      },
+    ]);
     return created;
   }, { timeout: 120_000 });
 

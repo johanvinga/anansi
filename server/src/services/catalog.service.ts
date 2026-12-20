@@ -818,6 +818,17 @@ export async function deleteCatalog(
     await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${catalogId}::uuid FOR UPDATE`;
     const existing = await tx.catalog.findUnique({ where: { id: catalogId } });
     if (!existing) throw errors.notFound("Catalog");
+    const brandedVersions = await tx.brandedCatalog.findMany({
+      where: { sourceCatalogId: catalogId },
+      select: { id: true, version: true },
+      orderBy: { version: "asc" },
+    });
+    if (brandedVersions.length > 0) {
+      const versions = brandedVersions.map((version) => `v${version.version} (${version.id})`).join(", ");
+      throw errors.conflict(
+        `This catalog is referenced by branded catalog version(s): ${versions}. Delete those versions first.`,
+      );
+    }
     const images = await tx.catalogImageCandidate.findMany({
       where: { job: { catalogId } }, select: { storageKey: true },
     });
