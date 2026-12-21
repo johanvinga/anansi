@@ -5,6 +5,7 @@ import type { Database } from "../db.js";
 import { AppError, errors } from "../errors.js";
 import { listResponse, type PageRequest } from "../lib/pagination.js";
 import { hasPdfSignature, PDF_MIME_TYPE, sanitizeFileName } from "../lib/pdf.js";
+import { linkUnassignedBrandedCatalogs } from "./branded-catalog-link.js";
 import { nameKeyOf } from "../lib/text.js";
 import type { CatalogExtractionQueue } from "./catalog-extraction.queue.js";
 import {
@@ -779,6 +780,7 @@ export async function updateCatalog(
   update: CatalogUpdate,
 ): Promise<CatalogDto> {
   return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${catalogId}::uuid FOR UPDATE`;
     const existing = await tx.catalog.findUnique({ where: { id: catalogId }, include: catalogInclude });
     if (!existing) throw errors.notFound("Catalog");
 
@@ -795,6 +797,7 @@ export async function updateCatalog(
     const data: Prisma.CatalogUncheckedUpdateInput = { name: update.name, supplierId };
     if (update.version !== undefined) data.version = update.version;
     const row = await tx.catalog.update({ where: { id: catalogId }, data, include: catalogInclude });
+    if (supplierId) await linkUnassignedBrandedCatalogs(tx, request, catalogId, supplierId);
     const changes = diffFields(catalogSnapshot(existing), catalogSnapshot(row));
     if (changes) {
       await recordAudit(tx, request, {

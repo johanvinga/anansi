@@ -308,7 +308,7 @@ model BrandProfile {
 
 model BrandedCatalog {
   id                           String               @id @default(uuid()) @db.Uuid
-  supplierId                   String               @map("supplier_id") @db.Uuid
+  supplierId                   String?              @map("supplier_id") @db.Uuid
   sourceCatalogId              String               @map("source_catalog_id") @db.Uuid
   version                      Int
   status                       BrandedCatalogStatus @default(queued)
@@ -331,7 +331,7 @@ model BrandedCatalog {
   startedAt                    DateTime?            @map("started_at") @db.Timestamptz(6)
   completedAt                  DateTime?            @map("completed_at") @db.Timestamptz(6)
 
-  supplier      Supplier                @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  supplier      Supplier?               @relation(fields: [supplierId], references: [id], onDelete: Restrict)
   sourceCatalog Catalog                 @relation(fields: [sourceCatalogId], references: [id], onDelete: Restrict)
   createdBy     User?                   @relation("BrandedCatalogCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
   pages         BrandedCatalogPage[]

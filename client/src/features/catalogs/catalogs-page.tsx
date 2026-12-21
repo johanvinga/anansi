@@ -25,7 +25,7 @@ import { useBulkDelete } from "../../hooks/use-bulk-delete";
 import { DirectoryListLayout } from "../../components/directory-list-layout";
 import { EntityMonogram } from "../../components/entity-monogram";
 import { TagBadgeList } from "../../components/tag-badge-list";
-import { TagFilter } from "../../components/tag-filter";
+import { CategoryTreeFilter } from "../../components/category-tree-filter";
 import { PaginationControls } from "../../components/pagination-controls";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
@@ -287,7 +287,7 @@ export function CatalogsPage() {
         onSearchClear={() => list.setSearch("")}
         filters={
           <>
-            <TagFilter selected={categoryIds} onChange={(ids) => list.setFilters("tag", ids)} />
+            <CategoryTreeFilter selected={categoryIds} onChange={(ids) => list.setFilters("tag", ids)} />
             <div className="w-48">
               <SelectField
                 hideLabel

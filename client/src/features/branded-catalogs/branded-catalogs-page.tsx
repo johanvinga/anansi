@@ -1,8 +1,8 @@
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowDownToLine, ArrowUpRight, RotateCcw, Trash2, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpRight, Trash2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -34,14 +34,17 @@ function formatCost(value: number | null, locale: string): string {
 
 export function BrandedCatalogsPage() {
   const { t, i18n } = useTranslation();
+  const location = useLocation();
   const list = usePagedList();
   const { page, pageSize } = list;
   const supplierId = list.getFilter("supplierId");
+  const sourceCatalogId = list.getFilter("sourceCatalogId");
   const query = useQuery({
-    queryKey: ["branded-catalogs", page, pageSize, supplierId],
+    queryKey: ["branded-catalogs", page, pageSize, supplierId, sourceCatalogId],
     queryFn: () => {
       const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
       if (supplierId) params.set("supplierId", supplierId);
+      if (sourceCatalogId) params.set("sourceCatalogId", sourceCatalogId);
       return apiRequest<Page<BrandedCatalog>>("GET", `/branded-catalogs?${params.toString()}`);
     },
     placeholderData: keepPreviousData,
@@ -61,23 +64,27 @@ export function BrandedCatalogsPage() {
               <TableHead>{t("brandedCatalogs.sourceCatalog")}</TableHead>
               <TableHead>{t("brandedCatalogs.version")}</TableHead>
               <TableHead>{t("brandedCatalogs.statusLabel")}</TableHead>
-              <TableHead>{t("brandedCatalogs.estimate")}</TableHead>
-              <TableHead>{t("brandedCatalogs.products")}</TableHead>
               <TableHead>{t("brandedCatalogs.created")}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {query.isPending ? (
-              <TableEmptyRow colSpan={7} message={t("common.loading")} />
+              <TableEmptyRow colSpan={5} message={t("common.loading")} />
             ) : result?.items.length ? result.items.map((item) => (
               <TableRow key={item.id}>
                 <TableCell>
-                  <Link className="font-medium underline-offset-4 hover:underline" to={`/suppliers/${item.supplierId}`}>
-                    {item.supplierName}
+                  {item.supplierId ? (
+                    <Link className="font-medium underline-offset-4 hover:underline" to={`/suppliers/${item.supplierId}`}>
+                      {item.supplierName}
+                    </Link>
+                  ) : t("brandedCatalogs.unassigned")}
+                </TableCell>
+                <TableCell className="max-w-64 truncate">
+                  <Link className="font-medium underline-offset-4 hover:underline" to={`/branded-catalogs/${item.id}/workspace${location.search}`} state={{ browsed: true }}>
+                    {item.sourceCatalogName}
                   </Link>
                 </TableCell>
-                <TableCell className="max-w-64 truncate">{item.sourceCatalogName}</TableCell>
-                <TableCell>v{item.version}</TableCell>
+                <TableCell><Link className="underline-offset-4 hover:underline" to={`/branded-catalogs/${item.id}`}>v{item.version}</Link></TableCell>
                 <TableCell>
                   <div className="flex flex-col items-start gap-1">
                     <Badge variant={statusVariant(item.status)}>{t(`brandedCatalogs.status.${item.status}`)}</Badge>
@@ -91,8 +98,6 @@ export function BrandedCatalogsPage() {
                     ) : null}
                   </div>
                 </TableCell>
-                <TableCell className="tabular-nums">{formatCost(item.estimatedCost, i18n.language)}</TableCell>
-                <TableCell className="tabular-nums">{item.productCount}</TableCell>
                 <TableCell>
                   <Link className="text-sm underline-offset-4 hover:underline" to={`/branded-catalogs/${item.id}`}>
                     {new Date(item.createdAt).toLocaleDateString(i18n.language)}
@@ -100,7 +105,7 @@ export function BrandedCatalogsPage() {
                 </TableCell>
               </TableRow>
             )) : (
-              <TableEmptyRow colSpan={7} message={t("brandedCatalogs.empty")} />
+              <TableEmptyRow colSpan={5} message={t("brandedCatalogs.empty")} />
             )}
           </TableBody>
         </Table>
@@ -136,11 +141,11 @@ export function BrandedCatalogDetailPage() {
   });
   const item = query.data;
 
-  async function runAction(action: "cancel" | "retry") {
+  async function cancelConversion() {
     setBusy(true);
     setActionError(null);
     try {
-      await apiRequest("POST", `/branded-catalogs/${brandedCatalogId}/${action}`, {});
+      await apiRequest("POST", `/branded-catalogs/${brandedCatalogId}/cancel`, {});
       await queryClient.invalidateQueries({ queryKey: ["branded-catalog", brandedCatalogId] });
       await queryClient.invalidateQueries({ queryKey: ["branded-catalogs"] });
     } catch (error) {
@@ -180,6 +185,11 @@ export function BrandedCatalogDetailPage() {
               <Link to={`/catalogs/${item.sourceCatalogId}/workspace`}><ArrowUpRight />{t("brandedCatalogs.sourceCatalog")}</Link>
             </Button>
             {item.outputs.pdf ? (
+              <Button asChild variant="outline">
+                <Link to={`/branded-catalogs/${item.id}/workspace`}>{t("catalogs.openWorkspace")}</Link>
+              </Button>
+            ) : null}
+            {item.outputs.pdf ? (
               <Button asChild>
                 <a href={`/api/v1/branded-catalogs/${item.id}/download`}><ArrowDownToLine />{t("brandedCatalogs.downloadPdf")}</a>
               </Button>
@@ -194,7 +204,9 @@ export function BrandedCatalogDetailPage() {
             <div className="grid gap-5 p-6 sm:grid-cols-2 xl:grid-cols-4">
               <div>
                 <p className="text-sm text-muted-foreground">{t("brandedCatalogs.supplier")}</p>
-                <Link className="font-medium underline-offset-4 hover:underline" to={`/suppliers/${item.supplierId}`}>{item.supplierName}</Link>
+                {item.supplierId ? (
+                  <Link className="font-medium underline-offset-4 hover:underline" to={`/suppliers/${item.supplierId}`}>{item.supplierName}</Link>
+                ) : <p>{t("brandedCatalogs.unassigned")}</p>}
               </div>
               <div>
                 <p className="text-sm text-muted-foreground">{t("brandedCatalogs.sourceCatalog")}</p>
@@ -216,23 +228,23 @@ export function BrandedCatalogDetailPage() {
                 <p className="text-sm text-muted-foreground">{t("brandedCatalogs.created")}</p>
                 <p className="font-medium">{new Date(item.createdAt).toLocaleString(i18n.language)}</p>
               </div>
-              <div>
+              {item.estimatedCost !== null ? <div>
                 <p className="text-sm text-muted-foreground">{t("brandedCatalogs.estimatedCost")}</p>
                 <p className="tabular-nums font-medium">{formatCost(item.estimatedCost, i18n.language)}</p>
-              </div>
-              <div>
+              </div> : null}
+              {item.actualCost !== null ? <div>
                 <p className="text-sm text-muted-foreground">{t("brandedCatalogs.actualCost")}</p>
                 <p className="tabular-nums font-medium">{formatCost(item.actualCost, i18n.language)}</p>
                 <p className="mt-1 text-xs text-muted-foreground">{t("brandedCatalogs.actualCostHelp")}</p>
-              </div>
-              <div>
+              </div> : null}
+              {item.productCount > 0 ? <div>
                 <p className="text-sm text-muted-foreground">{t("brandedCatalogs.products")}</p>
                 <p className="tabular-nums font-medium">{item.productCount}</p>
-              </div>
-              <div>
+              </div> : null}
+              {item.pageCount > 0 ? <div>
                 <p className="text-sm text-muted-foreground">{t("brandedCatalogs.pages")}</p>
                 <p className="tabular-nums font-medium">{item.pageCount}</p>
-              </div>
+              </div> : null}
             </div>
             {item.processingError ? (
               <div className="border-t px-6 py-4">
@@ -260,13 +272,8 @@ export function BrandedCatalogDetailPage() {
               {isAdmin ? (
                 <div className="flex flex-wrap gap-2">
                   {isActive(item.status) ? (
-                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void runAction("cancel")}>
+                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void cancelConversion()}>
                       <X />{t("brandedCatalogs.cancel")}
-                    </Button>
-                  ) : null}
-                  {item.status === "failed" || item.status === "partial" ? (
-                    <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => void runAction("retry")}>
-                      <RotateCcw />{t("brandedCatalogs.retry")}
                     </Button>
                   ) : null}
                   {!isActive(item.status) ? (

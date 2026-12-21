@@ -33,11 +33,6 @@ import {
   type CatalogExtractionRuntime,
 } from "./services/catalog-extraction.runtime.js";
 import type { CatalogExtractionQueue } from "./services/catalog-extraction.queue.js";
-import type { BrandedCatalogQueue } from "./services/branded-catalog.queue.js";
-import {
-  createBrandedCatalogRuntime,
-  type BrandedCatalogRuntime,
-} from "./services/branded-catalog.runtime.js";
 import { processStoredFileCleanup } from "./services/stored-file-cleanup.js";
 
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
@@ -48,7 +43,6 @@ export interface BuildAppOptions {
   db?: Database;
   storage?: AssetStorage;
   catalogExtractionQueue?: CatalogExtractionQueue;
-  brandedCatalogQueue?: BrandedCatalogQueue;
   logger?: boolean;
 }
 
@@ -91,15 +85,6 @@ export async function buildApp(config: AppConfig, options: BuildAppOptions = {})
     ? options.catalogExtractionQueue ?? extractionRuntime?.queue
     : undefined;
   if (config.catalogExtractionEnabled && !extractionQueue) throw new Error("Catalog extraction queue was not initialized.");
-  const brandedCatalogRuntime: BrandedCatalogRuntime | undefined = !config.brandedCatalogEnabled || options.brandedCatalogQueue
-    ? undefined
-    : createBrandedCatalogRuntime(db, storage, config, app.log);
-  const brandedCatalogQueue = config.brandedCatalogEnabled
-    ? options.brandedCatalogQueue ?? brandedCatalogRuntime?.queue
-    : undefined;
-  if (config.brandedCatalogEnabled && !brandedCatalogQueue) {
-    throw new Error("Branded catalog processing queue was not initialized.");
-  }
 
   app.addHook("onRequest", async (request, reply) => {
     reply.header("x-request-id", request.id);
@@ -204,7 +189,6 @@ export async function buildApp(config: AppConfig, options: BuildAppOptions = {})
         storage,
         config,
         log: app.log,
-        queue: brandedCatalogQueue,
       }, guards);
       registerAssetRoutes(v1, { db, storage, log: app.log }, guards);
       registerCatalogRoutes(v1, { db, storage, log: app.log, extractionQueue, batchEnabled: config.catalogExtractionEnabled && config.geminiBatchEnabled }, guards);
@@ -235,11 +219,6 @@ export async function buildApp(config: AppConfig, options: BuildAppOptions = {})
       await extractionRuntime.close();
     } else if (extractionQueue) {
       await extractionQueue.close();
-    }
-    if (brandedCatalogRuntime) {
-      await brandedCatalogRuntime.close();
-    } else if (brandedCatalogQueue) {
-      await brandedCatalogQueue.close();
     }
     await cleanupRunning;
     await db.$disconnect();

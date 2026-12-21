@@ -13,13 +13,14 @@ import { ConfirmDialog } from "../../components/confirm-dialog";
 import { ErrorAlert } from "../../components/error-alert";
 import { PageHeader } from "../../components/page-header";
 import { ProductsPanel } from "../products/products-panel";
+import { SupplierBrandedCatalogsPanel } from "../branded-catalogs/supplier-branded-catalogs-panel";
 import { AssetsPanel } from "./assets-panel";
 import { CatalogsPanel } from "./catalogs-panel";
 import { chipsFrom, type CategoryChip } from "./category-chips";
 import { ContactsPanel } from "./contacts-panel";
 import { SupplierForm } from "./supplier-form";
 
-export type DetailTab = "details" | "categories" | "assets" | "catalogs" | "products";
+export type DetailTab = "details" | "categories" | "assets" | "catalogs" | "branded-catalogs" | "products";
 
 interface SupplierDetailProps {
   supplierId: string;
@@ -41,6 +42,7 @@ const DETAIL_TABS: DetailTabItem[] = [
   { id: "categories", labelKey: "suppliers.categoriesLabel" },
   { id: "assets", labelKey: "suppliers.assets" },
   { id: "catalogs", labelKey: "suppliers.catalogs" },
+  { id: "branded-catalogs", labelKey: "brandedCatalogs.title" },
   { id: "products", labelKey: "suppliers.products" },
 ];
 
@@ -122,7 +124,7 @@ export function SupplierDetail({
       {!supplier ? null : (
         <Tabs value={tab} onValueChange={(value) => setTab(value as DetailTab)} className="gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <TabsList className="h-9">
+            <TabsList className="h-auto max-w-full flex-wrap justify-start">
               {DETAIL_TABS.map((item) => (
                 <TabsTrigger key={item.id} value={item.id} className="px-3">
                   {t(item.labelKey)}
@@ -195,6 +197,10 @@ export function SupplierDetail({
 
           <TabsContent value="catalogs">
             <CatalogsPanel supplierId={supplier.id} isAdmin={isAdmin} />
+          </TabsContent>
+
+          <TabsContent value="branded-catalogs">
+            <SupplierBrandedCatalogsPanel supplierId={supplier.id} isAdmin={isAdmin} />
           </TabsContent>
 
           <TabsContent value="products">

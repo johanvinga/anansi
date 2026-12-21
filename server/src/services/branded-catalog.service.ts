@@ -5,6 +5,7 @@ import type { AppConfig } from "../config.js";
 import type { Database } from "../db.js";
 import { AppError, errors } from "../errors.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
+import { hasPdfSignature, PDF_MIME_TYPE, sanitizeFileName } from "../lib/pdf.js";
 import { readPrivateImage } from "../lib/read-private-image.js";
 import { listResponse, optionalSkipTake, type PageRequest } from "../lib/pagination.js";
 import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "./audit.service.js";
@@ -50,10 +51,76 @@ export interface BrandedCatalogDeps {
   queue?: BrandedCatalogQueue;
 }
 
+export async function uploadBrandedCatalog(
+  deps: BrandedCatalogDeps,
+  request: AuditRequestContext,
+  catalogId: string,
+  supplierId: string | null,
+  file: { buffer: Buffer; mimeType: string; originalFileName: string },
+) {
+  if (file.mimeType !== PDF_MIME_TYPE || !hasPdfSignature(file.buffer)) {
+    throw new AppError(415, "UNSUPPORTED_MEDIA_TYPE", "Only PDF files can be uploaded.");
+  }
+  if (!request.actor.userId) throw new Error("Branded catalog upload requires an authenticated user.");
+
+  const storageKey = `branded-catalogs/${randomUUID()}/${randomUUID()}.pdf`;
+  await stagePrivateFile(deps.db, deps.storage, storageKey, file.buffer, PDF_MIME_TYPE);
+  try {
+    return await deps.db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM catalogs WHERE id = ${catalogId}::uuid FOR UPDATE`;
+      const catalog = await tx.catalog.findUnique({
+        where: { id: catalogId },
+        select: { id: true, supplierId: true },
+      });
+      if (!catalog) throw errors.notFound("Catalog");
+      if (catalog.supplierId !== supplierId) {
+        throw errors.conflict("The source catalog's supplier has changed. Refresh and try again.");
+      }
+      const latest = await tx.brandedCatalog.aggregate({
+        where: { sourceCatalogId: catalogId },
+        _max: { version: true },
+      });
+      const row = await tx.brandedCatalog.create({
+        data: {
+          supplierId,
+          sourceCatalogId: catalogId,
+          version: (latest._max.version ?? 0) + 1,
+          status: "completed",
+          stage: "completed",
+          progress: 100,
+          completedAt: new Date(),
+          pdfStorageKey: storageKey,
+          brandProfileSnapshot: {},
+          createdById: request.actor.userId,
+        },
+        select: { id: true, version: true },
+      });
+      await commitStagedImage(tx, storageKey);
+      await recordAudit(tx, request, {
+        action: AuditAction.BRANDED_CATALOG_CREATE,
+        outcome: "success",
+        entityType: "BrandedCatalog",
+        entityId: row.id,
+        changes: diffFields({}, {
+          supplierId,
+          sourceCatalogId: catalogId,
+          version: row.version,
+          fileName: sanitizeFileName(file.originalFileName),
+        }),
+      });
+      return row;
+    });
+  } catch (error) {
+    await discardStagedImage(deps.db, storageKey);
+    await processQueuedStoredFile(deps.db, deps.storage, storageKey, deps.log);
+    throw error;
+  }
+}
+
 export interface BrandedCatalogDto {
   id: string;
-  supplierId: string;
-  supplierName: string;
+  supplierId: string | null;
+  supplierName: string | null;
   sourceCatalogId: string;
   sourceCatalogName: string;
   version: number;
@@ -76,7 +143,7 @@ function toDto(row: Prisma.BrandedCatalogGetPayload<{ select: typeof brandedCata
   return {
     id: row.id,
     supplierId: row.supplierId,
-    supplierName: row.supplier.name,
+    supplierName: row.supplier?.name ?? null,
     sourceCatalogId: row.sourceCatalogId,
     sourceCatalogName: row.sourceCatalog.name,
     version: row.version,
@@ -310,8 +377,9 @@ export async function listBrandedCatalogs(
   request: AuditRequestContext,
   supplierId: string | undefined,
   pageRequest: PageRequest | null,
+  sourceCatalogId?: string,
 ) {
-  const where = supplierId ? { supplierId } : {};
+  const where = { ...(supplierId ? { supplierId } : {}), ...(sourceCatalogId ? { sourceCatalogId } : {}) };
   const [total, rows] = await deps.db.$transaction([
     deps.db.brandedCatalog.count({ where }),
     deps.db.brandedCatalog.findMany({

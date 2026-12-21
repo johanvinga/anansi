@@ -971,6 +971,10 @@ async function processBrandedCatalog(
   });
   if (!row || row.status === "cancelled" || row.status === "completed") return;
   const context = actorContext(row.createdBy?.id ?? null, row.createdBy?.email ?? "system");
+  if (!row.supplierId || !row.supplier) {
+    await setTerminalStatus(db, id, "failed", "A supplier is required for legacy conversion.", context);
+    return;
+  }
   if (!config.brandedCatalogEnabled) {
     await setTerminalStatus(db, id, "failed", "Cloud catalog processing is disabled.", context);
     return;

@@ -5,7 +5,6 @@ import { useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { apiRequest, errorMessage } from "../../api/client";
 import { localize } from "../../api/translations";
 import type { Catalog, ProductDetail } from "../../api/types";
@@ -21,7 +20,8 @@ import { usePagedList } from "../../lib/use-paged-list";
 import { ProductForm } from "../products/product-form";
 import type { CatalogNeighbor } from "./catalog-neighbors";
 import { useCatalogNeighbors } from "./use-catalog-neighbors";
-import { StartBrandedCatalogDialog } from "../branded-catalogs/start-branded-catalog-dialog";
+import { UploadBrandedCatalogDialog } from "../branded-catalogs/upload-branded-catalog-dialog";
+import { PdfWorkspacePageControl, PdfWorkspaceViewer } from "./pdf-workspace-viewer";
 
 export function CatalogWorkspace() {
   const { catalogId = "" } = useParams();
@@ -78,7 +78,7 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
   });
   const catalog = catalogQuery.data;
   const analyzing = catalog?.analysisStatus === "queued" || catalog?.analysisStatus === "processing";
-  const pdfUrl = `/api/v1/catalogs/${catalogId}/view#page=${sourcePage}`;
+  const pdfUrl = `/api/v1/catalogs/${catalogId}/view`;
   const browsed = (location.state as { browsed?: boolean } | null)?.browsed === true;
 
   // Going back through history restores the list's search, filters, and page from the URL.
@@ -224,16 +224,14 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
                   onClick={() => setBrandedCatalogDialogOpen(true)}
                 >
                   <FileStack />
-                  {t("brandedCatalogs.startConversion")}
+                  {t("brandedCatalogs.uploadTitle")}
                 </Button>
               ) : null}
-              {catalog.supplierId ? (
-                <Button asChild type="button" variant="ghost" size="sm">
-                  <Link to={`/branded-catalogs?supplierId=${encodeURIComponent(catalog.supplierId)}`}>
-                    {t("brandedCatalogs.viewVersions")}
-                  </Link>
-                </Button>
-              ) : null}
+              <Button asChild type="button" variant="ghost" size="sm">
+                <Link to={`/branded-catalogs?sourceCatalogId=${encodeURIComponent(catalog.id)}`}>
+                  {t("brandedCatalogs.viewVersions")}
+                </Link>
+              </Button>
               {isAdmin ? (
                 <Button
                   type="button"
@@ -249,19 +247,7 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
                   {t("catalogs.deleteCatalog")}
                 </Button>
               ) : null}
-              <label className="flex items-center gap-2 text-sm">
-                <span className="whitespace-nowrap">{t("catalogs.sourcePage")}</span>
-                <Input
-                  className="w-20"
-                  type="number"
-                  min={1}
-                  max={100000}
-                  value={sourcePage}
-                  onChange={(event) =>
-                    setSourcePage(Math.max(1, Number.parseInt(event.target.value, 10) || 1))
-                  }
-                />
-              </label>
+              <PdfWorkspacePageControl page={sourcePage} onChange={setSourcePage} />
             </div>
           </div>
           {populateError ? (
@@ -279,11 +265,7 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
               <SuccessAlert message={t("catalogs.productCreatedInWorkspace", { name: createdProduct })} />
             </div>
           ) : null}
-          <iframe
-            className="min-h-[65dvh] w-full flex-1 bg-muted"
-            src={pdfUrl}
-            title={t("catalogs.pdfViewerTitle", { name: catalog.name })}
-          />
+          <PdfWorkspaceViewer url={pdfUrl} name={catalog.name} page={sourcePage} />
           {isAdmin ? (
             <Button
               type="button"
@@ -321,18 +303,19 @@ function CatalogWorkspaceContent({ catalogId, browseId }: CatalogWorkspaceConten
               if (!deleting) setDeleteConfirmOpen(false);
             }}
           />
-          <StartBrandedCatalogDialog
+          {brandedCatalogDialogOpen ? <UploadBrandedCatalogDialog
             catalogId={catalog.id}
+            supplierId={catalog.supplierId}
             open={brandedCatalogDialogOpen}
             onOpenChange={setBrandedCatalogDialogOpen}
-            onStarted={(id) => {
+            onUploaded={(id) => {
               void Promise.all([
                 queryClient.invalidateQueries({ queryKey: ["branded-catalogs"] }),
                 queryClient.invalidateQueries({ queryKey: ["supplier", catalog.supplierId] }),
               ]);
-              navigate(`/branded-catalogs/${id}`);
+              navigate(`/branded-catalogs/${id}/workspace?sourceCatalogId=${encodeURIComponent(catalog.id)}`);
             }}
-          />
+          /> : null}
         </>
       ) : null}
     </div>

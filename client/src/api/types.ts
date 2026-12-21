@@ -144,8 +144,8 @@ export type BrandedCatalogStatus = "queued" | "processing" | "partial" | "comple
 
 export interface BrandedCatalog {
   id: string;
-  supplierId: string;
-  supplierName: string;
+  supplierId: string | null;
+  supplierName: string | null;
   sourceCatalogId: string;
   sourceCatalogName: string;
   version: number;

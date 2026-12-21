@@ -8,7 +8,6 @@ import { ApiError, apiRequest, errorMessage } from "../../api/client";
 import type { Supplier } from "../../api/types";
 import { ErrorAlert } from "../../components/error-alert";
 import { FormField } from "../../components/form-field";
-import { chipsFrom, type CategoryChip } from "./category-chips";
 
 interface SupplierFormProps {
   supplier?: Supplier;
@@ -45,9 +44,6 @@ export function SupplierForm({ supplier, initialName, onSaved, onCancel }: Suppl
     country: supplier?.country ?? "",
     website: supplier?.website ?? "",
   });
-  const [categories] = useState<CategoryChip[]>(
-    supplier ? chipsFrom(supplier.tags) : [],
-  );
   const [error, setError] = useState<ApiError | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -59,14 +55,12 @@ export function SupplierForm({ supplier, initialName, onSaved, onCancel }: Suppl
       name,
       ...address,
       productCodePrefix: productCodePrefix.trim() || null,
-      tags: categories.flatMap((chip) => chip.id ? [chip.id] : []),
     };
     try {
       const result = supplier
         ? await apiRequest<{ supplier: Supplier }>("PUT", `/suppliers/${supplier.id}`, body)
         : await apiRequest<{ supplier: Supplier }>("POST", "/suppliers", body);
       await queryClient.invalidateQueries({ queryKey: ["suppliers"] });
-      await queryClient.invalidateQueries({ queryKey: ["tags"] });
       onSaved(result.supplier);
     } catch (err) {
       setError(err instanceof ApiError ? err : new ApiError(500, "INTERNAL_ERROR", errorMessage(err)));

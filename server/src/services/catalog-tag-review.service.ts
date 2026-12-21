@@ -1,5 +1,6 @@
 import type { Prisma } from "../generated/prisma/client.js";
 import type { Database } from "../db.js";
+import { linkUnassignedBrandedCatalogs } from "./branded-catalog-link.js";
 import { errors } from "../errors.js";
 import { nameKeyOf } from "../lib/text.js";
 import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "./audit.service.js";
@@ -316,6 +317,7 @@ export async function applyCatalogSupplierReview(
       });
     }
     await tx.catalog.update({ where: { id: catalogId }, data: { supplierId } });
+    await linkUnassignedBrandedCatalogs(tx, request, catalogId, supplierId);
     await recordAudit(tx, request, {
       action: AuditAction.CATALOG_UPDATE,
       outcome: "success",

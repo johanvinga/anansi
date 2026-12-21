@@ -21,6 +21,7 @@ interface CategoryTreeFilterProps {
   onUncategorizedChange?: (value: boolean) => void;
   mode?: "filter" | "assignment";
   maxSelected?: number;
+  disabled?: boolean;
 }
 
 interface CategoryNode {
@@ -28,7 +29,7 @@ interface CategoryNode {
   children: CategoryNode[];
 }
 
-export function CategoryTreeFilter({ selected, onChange, uncategorized, onUncategorizedChange, mode = "filter", maxSelected = 20 }: CategoryTreeFilterProps) {
+export function CategoryTreeFilter({ selected, onChange, uncategorized, onUncategorizedChange, mode = "filter", maxSelected = 20, disabled = false }: CategoryTreeFilterProps) {
   const { t } = useTranslation();
   const [search, setSearch] = useState("");
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -77,7 +78,7 @@ export function CategoryTreeFilter({ selected, onChange, uncategorized, onUncate
   const title = t(mode === "filter" ? "categories.filterTitle" : "categories.assignmentTitle");
   return <Popover open={open} onOpenChange={(next) => { openRef.current = next; setOpen(next); }}>
     <PopoverTrigger asChild>
-      <Button type="button" variant="outline"><Filter />{t(mode === "filter" ? "categories.filterButton" : "categories.assignmentButton")}{count ? ` (${count})` : ""}</Button>
+      <Button type="button" variant="outline" disabled={disabled}><Filter />{t(mode === "filter" ? "categories.filterButton" : "categories.assignmentButton")}{count ? ` (${count})` : ""}</Button>
     </PopoverTrigger>
     <PopoverContent align="start" className="w-80 max-w-[90vw]">
       <p className="font-medium">{title}</p>
