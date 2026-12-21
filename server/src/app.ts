@@ -22,6 +22,8 @@ import { registerSettingsRoutes } from "./routes/settings.routes.js";
 import { registerAuditRoutes } from "./routes/audit.routes.js";
 import { registerAuthRoutes } from "./routes/auth.routes.js";
 import { registerSupplierRoutes } from "./routes/supplier.routes.js";
+import { registerBrandProfileRoutes } from "./routes/brand-profile.routes.js";
+import { registerBrandedCatalogRoutes } from "./routes/branded-catalog.routes.js";
 import { registerTagRoutes } from "./routes/tag.routes.js";
 import { registerCategoryRoutes } from "./routes/category.routes.js";
 import { registerUserRoutes } from "./routes/user.routes.js";
@@ -181,6 +183,13 @@ export async function buildApp(config: AppConfig, options: BuildAppOptions = {})
       registerTagRoutes(v1, db, guards);
       registerCategoryRoutes(v1, db, guards);
       registerSupplierRoutes(v1, { db, config, storage, log: app.log }, guards);
+      registerBrandProfileRoutes(v1, { db, storage, log: app.log }, guards);
+      registerBrandedCatalogRoutes(v1, {
+        db,
+        storage,
+        config,
+        log: app.log,
+      }, guards);
       registerAssetRoutes(v1, { db, storage, log: app.log }, guards);
       registerCatalogRoutes(v1, { db, storage, log: app.log, extractionQueue, batchEnabled: config.catalogExtractionEnabled && config.geminiBatchEnabled }, guards);
       registerPublicCatalogRoutes(v1, deps, { db, storage, log: app.log }, extractionQueue);

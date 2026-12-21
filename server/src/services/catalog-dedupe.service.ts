@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Database } from "../db.js";
+import { linkUnassignedBrandedCatalogs } from "./branded-catalog-link.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
 import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "./audit.service.js";
 import { deleteCatalog } from "./catalog.service.js";
@@ -153,6 +154,7 @@ async function mergeInto(db: Database, request: AuditRequestContext, keepId: str
     const supplierId = keeper.supplierId ?? duplicate.supplierId;
     if (supplierId !== keeper.supplierId) {
       await tx.catalog.update({ where: { id: keepId }, data: { supplierId } });
+      if (supplierId) await linkUnassignedBrandedCatalogs(tx, request, keepId, supplierId);
     }
 
     await recordAudit(tx, request, {

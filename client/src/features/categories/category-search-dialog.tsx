@@ -1,4 +1,4 @@
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { BookOpen, Folder, FolderTree, SearchX } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -22,6 +22,8 @@ interface CategorySearchDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   index: TaxonomyIndex;
+  query: string;
+  onQueryChange: (query: string) => void;
   onSelectCategory: (categoryId: string) => void;
 }
 
@@ -29,21 +31,20 @@ export function CategorySearchDialog({
   open,
   onOpenChange,
   index,
+  query,
+  onQueryChange,
   onSelectCategory,
 }: CategorySearchDialogProps) {
   const { t } = useTranslation();
-  const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
 
   const results = useMemo(() => searchTaxonomy(index, deferredQuery), [index, deferredQuery]);
 
   function handleOpenChange(nextOpen: boolean) {
-    if (!nextOpen) setQuery("");
     onOpenChange(nextOpen);
   }
 
   function handleSelect(categoryId: string) {
-    setQuery("");
     onOpenChange(false);
     onSelectCategory(categoryId);
   }
@@ -60,7 +61,7 @@ export function CategorySearchDialog({
         <CommandInput
           placeholder={t("categories.globalSearchPlaceholder")}
           value={query}
-          onValueChange={setQuery}
+          onValueChange={onQueryChange}
         />
         <CommandList className="max-h-96">
           {results.length === 0 ? (

@@ -89,10 +89,26 @@ const startExtractionSchema = z.object({
   prompt: z.enum(["supplier", "tags"]).default("supplier"),
 });
 
-const populateSchema = z.object({
-  catalogIds: z.array(uuidSchema).min(1).max(500),
-  mode: z.enum(["immediate", "batch"]).default("immediate"),
-});
+const MAX_IMMEDIATE_POPULATE_CATALOGS = 500;
+const MAX_BATCH_POPULATE_CATALOGS = 2000;
+
+const populateSchema = z
+  .object({
+    catalogIds: z.array(uuidSchema).min(1).max(MAX_BATCH_POPULATE_CATALOGS),
+    mode: z.enum(["immediate", "batch"]).default("immediate"),
+  })
+  .superRefine((value, ctx) => {
+    if (value.mode === "immediate" && value.catalogIds.length > MAX_IMMEDIATE_POPULATE_CATALOGS) {
+      ctx.addIssue({
+        code: "too_big",
+        maximum: MAX_IMMEDIATE_POPULATE_CATALOGS,
+        origin: "array",
+        inclusive: true,
+        path: ["catalogIds"],
+        message: `Immediate populate supports at most ${MAX_IMMEDIATE_POPULATE_CATALOGS} catalogs; use batch mode for up to ${MAX_BATCH_POPULATE_CATALOGS}.`,
+      });
+    }
+  });
 
 const tagReviewSchema = z.object({
   jobId: uuidSchema,

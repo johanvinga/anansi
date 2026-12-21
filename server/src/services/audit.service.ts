@@ -64,6 +64,13 @@ export const AuditAction = {
   PRODUCT_LIST: "PRODUCT_LIST",
   PRODUCT_IMAGE_VIEW: "PRODUCT_IMAGE_VIEW",
   PRODUCT_IMAGE_UPDATE: "PRODUCT_IMAGE_UPDATE",
+  BRAND_PROFILE_VIEW: "BRAND_PROFILE_VIEW",
+  BRAND_PROFILE_UPDATE: "BRAND_PROFILE_UPDATE",
+  BRANDED_CATALOG_CREATE: "BRANDED_CATALOG_CREATE",
+  BRANDED_CATALOG_UPDATE: "BRANDED_CATALOG_UPDATE",
+  BRANDED_CATALOG_DELETE: "BRANDED_CATALOG_DELETE",
+  BRANDED_CATALOG_VIEW: "BRANDED_CATALOG_VIEW",
+  BRANDED_CATALOG_DOWNLOAD: "BRANDED_CATALOG_DOWNLOAD",
   SHARED_ITEM_SHARE: "SHARED_ITEM_SHARE",
   SHARED_ITEM_REVOKE: "SHARED_ITEM_REVOKE",
 } as const;
@@ -149,6 +156,33 @@ export async function recordAudit(
       ipAddress: context.ipAddress,
       requestId: context.requestId,
     },
+  });
+}
+
+/**
+ * Appends multiple audit entries in one insert. Pass the transaction client so all entries
+ * commit or roll back together with the change (FR-AUD-09, NFR-17).
+ */
+export async function recordAuditMany(
+  db: Prisma.TransactionClient | Database,
+  context: AuditRequestContext,
+  inputs: AuditEntryInput[],
+): Promise<void> {
+  if (inputs.length === 0) return;
+  await db.auditLog.createMany({
+    data: inputs.map((input) => ({
+      actorUserId: context.actor.userId,
+      actorEmail: context.actor.email,
+      action: input.action,
+      outcome: input.outcome,
+      entityType: input.entityType,
+      entityId: input.entityId,
+      changes: input.changes
+        ? (JSON.parse(JSON.stringify(input.changes)) as Prisma.InputJsonObject)
+        : undefined,
+      ipAddress: context.ipAddress,
+      requestId: context.requestId,
+    })),
   });
 }
 

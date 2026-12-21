@@ -8,7 +8,6 @@ import { ApiError, apiRequest, errorMessage } from "../../api/client";
 import type { Supplier } from "../../api/types";
 import { ErrorAlert } from "../../components/error-alert";
 import { FormField } from "../../components/form-field";
-import { chipsFrom, type CategoryChip } from "./category-chips";
 
 interface SupplierFormProps {
   supplier?: Supplier;
@@ -36,6 +35,7 @@ export function SupplierForm({ supplier, initialName, onSaved, onCancel }: Suppl
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [name, setName] = useState(supplier?.name ?? initialName ?? "");
+  const [productCodePrefix, setProductCodePrefix] = useState(supplier?.productCodePrefix ?? "");
   const [address, setAddress] = useState<Record<AddressKey, string>>({
     street: supplier?.street ?? "",
     city: supplier?.city ?? "",
@@ -44,9 +44,6 @@ export function SupplierForm({ supplier, initialName, onSaved, onCancel }: Suppl
     country: supplier?.country ?? "",
     website: supplier?.website ?? "",
   });
-  const [categories] = useState<CategoryChip[]>(
-    supplier ? chipsFrom(supplier.tags) : [],
-  );
   const [error, setError] = useState<ApiError | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -54,13 +51,16 @@ export function SupplierForm({ supplier, initialName, onSaved, onCancel }: Suppl
     event.preventDefault();
     setError(null);
     setSubmitting(true);
-    const body = { name, ...address, tags: categories.flatMap((chip) => chip.id ? [chip.id] : []) };
+    const body = {
+      name,
+      ...address,
+      productCodePrefix: productCodePrefix.trim() || null,
+    };
     try {
       const result = supplier
         ? await apiRequest<{ supplier: Supplier }>("PUT", `/suppliers/${supplier.id}`, body)
         : await apiRequest<{ supplier: Supplier }>("POST", "/suppliers", body);
       await queryClient.invalidateQueries({ queryKey: ["suppliers"] });
-      await queryClient.invalidateQueries({ queryKey: ["tags"] });
       onSaved(result.supplier);
     } catch (err) {
       setError(err instanceof ApiError ? err : new ApiError(500, "INTERNAL_ERROR", errorMessage(err)));
@@ -76,6 +76,17 @@ export function SupplierForm({ supplier, initialName, onSaved, onCancel }: Suppl
           <FieldGroup>
             {error && error.details.length === 0 ? <ErrorAlert message={error.message} /> : null}
             <FormField label={t("suppliers.name")} name="name" value={name} onChange={setName} required error={error?.fieldError("name")} />
+            <div className="space-y-1">
+              <FormField
+                label={t("suppliers.productCodePrefix")}
+                name="productCodePrefix"
+                value={productCodePrefix}
+                onChange={(value) => setProductCodePrefix(value.toUpperCase())}
+                maxLength={32}
+                error={error?.fieldError("productCodePrefix")}
+              />
+              <p className="text-sm text-muted-foreground">{t("suppliers.productCodePrefixHint")}</p>
+            </div>
             <FieldSet>
               <FieldLegend>{t("suppliers.address")}</FieldLegend>
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">

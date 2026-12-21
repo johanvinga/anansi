@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { CheckCircle2, FolderTree, Plus, Search, X } from "lucide-react";
-import { Navigate, useNavigate, useParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useDefaultLayout } from "react-resizable-panels";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -26,6 +26,7 @@ import type { Category } from "../../api/types";
 import { useAuth } from "../../auth/auth-state";
 import { ErrorAlert } from "../../components/error-alert";
 import { useIsMobile } from "../../hooks/use-mobile";
+import { useListParams } from "../../lib/use-list-params";
 import { CategoryDetailPanel } from "./category-detail-panel";
 import {
   AssignCatalogDialog,
@@ -35,6 +36,7 @@ import {
   MoveCategoryDialog,
 } from "./category-dialogs";
 import { CategorySearchDialog } from "./category-search-dialog";
+import { categoryLocation } from "./category-location";
 import { CategoryTreePanel } from "./category-tree-panel";
 import { ancestorIdsOf, buildTaxonomyIndex } from "./taxonomy-utils";
 
@@ -48,6 +50,10 @@ export function CategoriesPage() {
   const { user } = useAuth();
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { search: locationSearch } = useLocation();
+  const searchParams = useListParams();
+  const globalQuery = searchParams.getString("q");
+  const treeQuery = searchParams.getString("tree");
   const queryClient = useQueryClient();
   const isAdmin = user?.role === "admin";
   const isMobile = useIsMobile();
@@ -58,7 +64,7 @@ export function CategoriesPage() {
 
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
-  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(() => Boolean(globalQuery));
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [createParentId, setCreateParentId] = useState<string | null | undefined>(undefined);
   const [editing, setEditing] = useState<Category | null>(null);
@@ -137,13 +143,13 @@ export function CategoriesPage() {
             });
           }
         }
-        navigate(`/categories/${nextId}`);
+        navigate(categoryLocation(nextId, locationSearch));
       } else {
-        navigate("/categories");
+        navigate(categoryLocation(null, locationSearch));
       }
       setMobileTreeOpen(false);
     },
-    [navigate, taxonomy.byId],
+    [locationSearch, navigate, taxonomy.byId],
   );
 
   const toggleExpand = useCallback(
@@ -176,7 +182,7 @@ export function CategoriesPage() {
   }, [taxonomy.expandableIds]);
 
   if (loaded && categoryId && !selectedNode) {
-    return <Navigate to="/categories" replace />;
+    return <Navigate to={categoryLocation(null, locationSearch)} replace />;
   }
 
   return (
@@ -209,7 +215,7 @@ export function CategoriesPage() {
           type="button"
           onClick={() => setSearchOpen(true)}
           aria-label={t("categories.globalSearchPlaceholder")}
-          className="flex h-11 w-full items-center justify-between gap-3 rounded-xl border bg-card px-4 text-left text-sm text-muted-foreground shadow-xs transition-colors hover:border-ring/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
+          className="flex h-11 min-w-0 flex-1 items-center justify-between gap-3 rounded-xl border bg-card px-4 text-left text-sm text-muted-foreground shadow-xs transition-colors hover:border-ring/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring motion-reduce:transition-none"
         >
           <span className="flex min-w-0 items-center gap-2.5">
             <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -278,6 +284,8 @@ export function CategoriesPage() {
                 index={taxonomy}
                 selectedId={categoryId}
                 expandedIds={effectiveExpandedIds}
+                filterQuery={treeQuery}
+                onFilterQueryChange={(value) => searchParams.setString("tree", value)}
                 onSelect={selectCategory}
                 onToggleExpand={toggleExpand}
                 onExpandAll={expandAll}
@@ -318,6 +326,8 @@ export function CategoriesPage() {
             index={taxonomy}
             selectedId={categoryId}
             expandedIds={effectiveExpandedIds}
+            filterQuery={treeQuery}
+            onFilterQueryChange={(value) => searchParams.setString("tree", value)}
             onSelect={selectCategory}
             onToggleExpand={toggleExpand}
             onExpandAll={expandAll}
@@ -337,6 +347,8 @@ export function CategoriesPage() {
         open={searchOpen}
         onOpenChange={setSearchOpen}
         index={taxonomy}
+        query={globalQuery}
+        onQueryChange={(value) => searchParams.setString("q", value)}
         onSelectCategory={selectCategory}
       />
 
@@ -357,7 +369,7 @@ export function CategoriesPage() {
                 return next;
               });
             }
-            navigate(`/categories/${created.id}`);
+            navigate(categoryLocation(created.id, locationSearch));
             showToast(t("categories.toastCreated", { name: localize(created.name) }));
           }}
         />
@@ -408,7 +420,7 @@ export function CategoriesPage() {
             setDeleting(null);
             refreshRelated();
             if (deletedCurrent) {
-              navigate(parentId ? `/categories/${parentId}` : "/categories", { replace: true });
+              navigate(categoryLocation(parentId, locationSearch), { replace: true });
             }
             showToast(t("categories.toastDeleted", { name: deletedName }));
           }}

@@ -3,6 +3,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import type { CatalogExtractionJob, Prisma } from "../generated/prisma/client.js";
 import type { Database } from "../db.js";
+import { linkUnassignedBrandedCatalogs } from "./branded-catalog-link.js";
 import { nameKeyOf, PRISMA_UNIQUE_VIOLATION } from "../lib/text.js";
 import { AuditAction, diffFields, recordAudit, type AuditRequestContext } from "./audit.service.js";
 import type { CatalogExtractionQueue } from "./catalog-extraction.queue.js";
@@ -189,6 +190,7 @@ async function autoApplySupplier(
 
     if (!catalog.supplierId) {
       await tx.catalog.update({ where: { id: catalog.id }, data: { supplierId } });
+      await linkUnassignedBrandedCatalogs(tx, request, catalog.id, supplierId);
       await recordAudit(tx, request, {
         action: AuditAction.CATALOG_UPDATE,
         outcome: "success",

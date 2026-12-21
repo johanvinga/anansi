@@ -14,7 +14,7 @@ import { useBulkDelete } from "../../hooks/use-bulk-delete";
 import { DirectoryListLayout } from "../../components/directory-list-layout";
 import { EntityMonogram } from "../../components/entity-monogram";
 import { TagBadgeList } from "../../components/tag-badge-list";
-import { TagFilter } from "../../components/tag-filter";
+import { CategoryTreeFilter } from "../../components/category-tree-filter";
 import { IconAction } from "../../components/icon-action";
 import { PageHeader } from "../../components/page-header";
 import { PaginationControls } from "../../components/pagination-controls";
@@ -25,7 +25,7 @@ import { PinItemButton } from "../../components/pin-item-button";
 import { ShareItemButton } from "../../components/share-item-button";
 import { usePagedList, usePageClamp } from "../../lib/use-paged-list";
 
-const DETAIL_TAB_KEYS: readonly DetailTab[] = ["details", "categories", "assets", "catalogs", "products"];
+const DETAIL_TAB_KEYS: readonly DetailTab[] = ["details", "categories", "assets", "catalogs", "branded-catalogs", "products"];
 
 function isDetailTab(value: string): value is DetailTab {
   return DETAIL_TAB_KEYS.includes(value as DetailTab);
@@ -100,7 +100,7 @@ export function SuppliersPage() {
       onSearchSubmit={list.submitSearch}
       onSearchClear={() => list.setSearch("")}
       filters={
-        <TagFilter selected={categoryIds} onChange={(ids) => list.setFilters("tag", ids)} />
+        <CategoryTreeFilter selected={categoryIds} onChange={(ids) => list.setFilters("tag", ids)} />
       }
     >
       {suppliersQuery.error ? (

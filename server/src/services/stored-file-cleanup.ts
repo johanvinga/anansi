@@ -14,6 +14,16 @@ interface CleanupLog {
 
 export async function stageImage(db: Database, storage: AssetStorage, buffer: Buffer, mimeType: string): Promise<string> {
   const key = `images/${randomUUID()}`;
+  return stagePrivateFile(db, storage, key, buffer, mimeType);
+}
+
+export async function stagePrivateFile(
+  db: Database,
+  storage: AssetStorage,
+  key: string,
+  buffer: Buffer,
+  mimeType: string,
+): Promise<string> {
   await db.storedFileCleanup.create({
     data: { storageKey: key, availableAt: new Date(Date.now() + STAGING_LEASE_MS) },
   });
@@ -21,7 +31,7 @@ export async function stageImage(db: Database, storage: AssetStorage, buffer: Bu
     await storage.save(key, buffer, mimeType);
   } catch {
     await db.storedFileCleanup.update({ where: { storageKey: key }, data: { availableAt: new Date() } });
-    throw new Error("Could not save the image to private storage.");
+    throw new Error("Could not save the file to private storage.");
   }
   return key;
 }
@@ -50,7 +60,22 @@ async function removeQueuedFile(
 ): Promise<boolean> {
   const catalog = await tx.catalog.findUnique({ where: { storageKey: key }, select: { id: true } });
   const asset = catalog ? null : await tx.supplierAsset.findUnique({ where: { storageKey: key }, select: { id: true } });
-  if (catalog || asset) {
+  const productImage = catalog || asset
+    ? null
+    : await tx.productImage.findUnique({ where: { storageKey: key }, select: { id: true } });
+  const imageCandidate = catalog || asset || productImage
+    ? null
+    : await tx.catalogImageCandidate.findUnique({ where: { storageKey: key }, select: { id: true } });
+  const brandedCatalog = catalog || asset || productImage || imageCandidate
+    ? null
+    : await tx.brandedCatalog.findFirst({
+        where: { OR: [{ pdfStorageKey: key }, { productsCsvStorageKey: key }, { productsCsvWithSkuStorageKey: key }, { reportStorageKey: key }, { brandSnapshotLogoKey: key }] },
+        select: { id: true },
+      });
+  const brandLogo = catalog || asset || productImage || imageCandidate || brandedCatalog
+    ? null
+    : await tx.brandProfile.findFirst({ where: { logoStorageKey: key }, select: { id: true } });
+  if (catalog || asset || productImage || imageCandidate || brandedCatalog || brandLogo) {
     log.warn({}, "Stored file is still referenced; cleanup deferred");
     await tx.storedFileCleanup.update({
       where: { storageKey: key },

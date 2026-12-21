@@ -17,7 +17,6 @@ import type {
   CatalogAnalysisStatus,
   CatalogExtraction,
   CatalogSupplierReview,
-  CatalogTagReview,
 } from "../../api/types";
 import { ErrorAlert } from "../../components/error-alert";
 
@@ -52,11 +51,6 @@ export function CatalogExtractionDialog({ catalog, isAdmin, onClose }: CatalogEx
     queryFn: () => apiRequest<CatalogSupplierReview>("GET", `/catalogs/${catalog.id}/extraction/${supplierJobId}/supplier-review`),
     enabled: Boolean(supplierJobId),
   });
-  const tagReviewQuery = useQuery({
-    queryKey: ["catalog-tag-review", catalog.id, job?.jobId],
-    queryFn: () => apiRequest<CatalogTagReview>("GET", `/catalogs/${catalog.id}/extraction/${job!.jobId}/tag-review`),
-    enabled: Boolean(job?.status === "processed" && job.prompt === "tags"),
-  });
   const canRetry =
     isAdmin &&
     extraction !== undefined &&
@@ -66,11 +60,11 @@ export function CatalogExtractionDialog({ catalog, isAdmin, onClose }: CatalogEx
       extraction.analysisStatus === "processed" ||
       extraction.analysisStatus === "queued");
 
-  async function runPrompt(prompt: "supplier" | "tags") {
+  async function runPrompt() {
     setError(null);
     setRetrying(true);
     try {
-      await apiRequest("POST", `/catalogs/${catalog.id}/extraction`, { prompt });
+      await apiRequest("POST", `/catalogs/${catalog.id}/extraction`, { prompt: "supplier" });
       await extractionQuery.refetch();
     } catch (err) {
       setError(errorMessage(err));
@@ -106,9 +100,7 @@ export function CatalogExtractionDialog({ catalog, isAdmin, onClose }: CatalogEx
                   ? errorMessage(extractionQuery.error)
                   : supplierReviewQuery.error
                     ? errorMessage(supplierReviewQuery.error)
-                    : tagReviewQuery.error
-                      ? errorMessage(tagReviewQuery.error)
-                      : job?.error ?? null)
+                    : job?.error ?? null)
               }
             />
 
@@ -193,47 +185,11 @@ export function CatalogExtractionDialog({ catalog, isAdmin, onClose }: CatalogEx
                     </details>
                   ) : null}
 
-                  {tagReviewQuery.data ? (
-                    <section className="flex flex-col gap-3 rounded-lg border p-4">
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <h3 className="font-semibold">Detected catalog tags</h3>
-                      </div>
-                      {(tagReviewQuery.data.catalogTags ?? []).filter((tag) => tag?.name).map((tag) => (
-                        <div key={`${tag.name.en}-${tag.name.fr}`} className="rounded border p-3 text-sm">
-                          <p className="font-medium">{tag.name.en} / {tag.name.fr}</p>
-                          <p className="text-muted-foreground">
-                            {tag.existing ? "Existing tag: reuse" : "New tag: create"}
-                            {tag.confidence != null ? ` · confidence ${Math.round(tag.confidence * 100)}%` : null}
-                          </p>
-                          {(tag.evidence ?? []).map((item) => (
-                            <p key={`${item.pageNumber}-${item.excerpt}`} className="text-xs text-muted-foreground">
-                              Page {item.pageNumber}: {item.excerpt}
-                            </p>
-                          ))}
-                        </div>
-                      ))}
-                      {(tagReviewQuery.data.products ?? []).map((product) => (
-                        <div key={product.name} className="rounded border p-3 text-sm">
-                          <p className="font-medium">{product.name}</p>
-                          <div className="flex flex-wrap gap-1">
-                            {(product.tags ?? []).filter((tag) => tag?.name).map((tag) => (
-                              <Badge key={`${tag.name.en}-${tag.name.fr}`} variant="outline">
-                                {tag.name.en}
-                              </Badge>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                    </section>
-                  ) : null}
                 </div>
                 {canRetry ? (
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" variant="outline" onClick={() => void runPrompt("supplier")} disabled={retrying}>
+                    <Button type="button" variant="outline" onClick={() => void runPrompt()} disabled={retrying}>
                       {retrying ? t("catalogs.retryingAnalysis") : "Extract supplier metadata"}
-                    </Button>
-                    <Button type="button" variant="outline" onClick={() => void runPrompt("tags")} disabled={retrying}>
-                      {retrying ? t("catalogs.retryingAnalysis") : "Deduct product tags"}
                     </Button>
                   </div>
                 ) : null}

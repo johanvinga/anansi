@@ -56,9 +56,9 @@ export async function apiRequest<T>(method: HttpMethod, path: string, body?: unk
 }
 
 /** Sends multipart form data. The browser sets the Content-Type boundary itself. */
-export async function apiUpload<T>(path: string, form: FormData): Promise<T> {
+export async function apiUpload<T>(path: string, form: FormData, method: "POST" | "PUT" = "POST"): Promise<T> {
   const response = await fetch(`/api/v1${path}`, {
-    method: "POST",
+    method,
     credentials: "same-origin",
     body: form,
   });

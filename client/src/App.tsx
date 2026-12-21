@@ -12,7 +12,6 @@ import { CatalogsPage } from "./features/catalogs/catalogs-page";
 import { CatalogWorkspace } from "./features/catalogs/catalog-workspace";
 import { AccountPage } from "./features/account/account-page";
 import { ChangePasswordForm } from "./features/account/change-password-form";
-import { AttributeSetsPage, AttributeSetBuilderPage } from "./features/attribute-sets/attribute-sets-page";
 import { AuditLogPage } from "./features/audit/audit-log-page";
 import { LoginPage } from "./features/auth/login-page";
 import { ProductsPage } from "./features/products/products-page";
@@ -20,9 +19,11 @@ import { SupplierDetailPage, SupplierNewPage, SuppliersPage } from "./features/s
 import { UsersPage } from "./features/users/users-page";
 import { AppShell } from "./layout/app-shell";
 import { DashboardPage } from "./features/dashboard/dashboard-page";
-import { TagsPage } from "./features/tags/tags-page";
 import { CategoriesPage } from "./features/categories/categories-page";
 import { ErrorAlert } from "./components/error-alert";
+import { BrandProfilePage } from "./features/brand-profile/brand-profile-page";
+import { BrandedCatalogsPage, BrandedCatalogDetailPage } from "./features/branded-catalogs/branded-catalogs-page";
+import { BrandedCatalogWorkspace } from "./features/branded-catalogs/branded-catalog-workspace";
 
 export function App() {
   const { t } = useTranslation();
@@ -120,13 +121,16 @@ export function App() {
         <Route path="products/:productId" element={<ProductsPage />} />
         <Route path="catalogs" element={<CatalogsPage />} />
         <Route path="catalogs/:catalogId/workspace" element={<CatalogWorkspace />} />
+        <Route path="branded-catalogs" element={<BrandedCatalogsPage />} />
+        <Route path="branded-catalogs/:brandedCatalogId" element={<BrandedCatalogDetailPage />} />
+        <Route path="branded-catalogs/:brandedCatalogId/workspace" element={<BrandedCatalogWorkspace />} />
         <Route path="categories" element={<CategoriesPage />} />
         <Route path="categories/:categoryId" element={<CategoriesPage />} />
-        <Route path="tags" element={<TagsPage isAdmin={isAdmin} />} />
-        <Route path="attribute-sets" element={<AttributeSetsPage />} />
-        <Route path="attribute-sets/:attributeSetId" element={<AttributeSetBuilderPage />} />
+        <Route path="tags" element={<Navigate to="/categories" replace />} />
+        <Route path="attribute-sets/*" element={<Navigate to="/products" replace />} />
         {isAdmin ? <Route path="users" element={<UsersPage />} /> : null}
         {isAdmin ? <Route path="audit" element={<AuditLogPage />} /> : null}
+        {isAdmin ? <Route path="brand-profile" element={<BrandProfilePage />} /> : null}
         <Route path="account" element={<AccountPage />} />
         <Route path="*" element={<Navigate to="/suppliers" replace />} />
       </Route>

@@ -23,7 +23,7 @@ import { formatSize } from "../../api/format";
 import type { Catalog, Page } from "../../api/types";
 import { CatalogExtractionDialog } from "../catalogs/catalog-extraction-dialog";
 import { CatalogEditDialog } from "../catalogs/catalog-edit-dialog";
-import { TagSelector } from "../../components/tag-selector";
+import { CategoryTreeFilter } from "../../components/category-tree-filter";
 import { ConfirmDialog } from "../../components/confirm-dialog";
 import { BulkDeleteControls, BulkSelectItem, BulkSelectPage } from "../../components/bulk-delete";
 import { useBulkDelete } from "../../hooks/use-bulk-delete";
@@ -248,13 +248,12 @@ function CatalogUploadDialog({ supplierId, onClose, onUploaded }: CatalogUploadD
   const [name, setName] = useState("");
   const [version, setVersion] = useState("");
   const [tags, setTags] = useState<string[]>([]);
-  const [creatingTag, setCreatingTag] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
 
   async function handleUpload(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (uploading || creatingTag) return;
+    if (uploading) return;
     if (!file) {
       setError(t("suppliers.choosePdf"));
       return;
@@ -298,7 +297,7 @@ function CatalogUploadDialog({ supplierId, onClose, onUploaded }: CatalogUploadD
               </div>
               <PdfFileField file={file} onChange={setFile} resetKey={resetKey} />
               <p>{t("catalogs.catalogCategories")}</p>
-              <TagSelector label={t("catalogs.catalogCategories")} value={tags} onChange={setTags} disabled={uploading || creatingTag} onCreatingChange={setCreatingTag} />
+              <CategoryTreeFilter mode="assignment" maxSelected={50} selected={tags} onChange={setTags} disabled={uploading} />
             </FieldGroup>
           </ScrollArea>
           <DialogFooter>
@@ -307,7 +306,7 @@ function CatalogUploadDialog({ supplierId, onClose, onUploaded }: CatalogUploadD
                 {t("common.cancel")}
               </Button>
             </DialogClose>
-            <Button type="submit" disabled={uploading || creatingTag}>
+            <Button type="submit" disabled={uploading}>
               {uploading ? t("suppliers.uploading") : t("suppliers.upload")}
             </Button>
           </DialogFooter>

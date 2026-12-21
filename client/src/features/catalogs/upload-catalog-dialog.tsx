@@ -19,7 +19,7 @@ import { FormField } from "../../components/form-field";
 import { PdfFileField } from "../../components/pdf-file-field";
 import { ScrollArea } from "../../components/ui/scroll-area";
 import { SelectField } from "../../components/select-field";
-import { TagSelector } from "../../components/tag-selector";
+import { CategoryTreeFilter } from "../../components/category-tree-filter";
 import { loadCatalogSuppliers } from "./supplier-picker";
 
 interface UploadCatalogDialogProps {
@@ -39,7 +39,6 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
   const [newSupplierName, setNewSupplierName] = useState("");
   const [supplierTags, setSupplierTags] = useState<string[]>([]);
   const [catalogTags, setCatalogTags] = useState<string[]>([]);
-  const [creatingTag, setCreatingTag] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -51,7 +50,7 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting || creatingTag) return;
+    if (submitting) return;
     setError(null);
     if (!file) {
       setError(t("suppliers.choosePdf"));
@@ -112,12 +111,12 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
                     required
                   />
                   <p>{t("catalogs.supplierTags")}</p>
-                  <TagSelector label={t("catalogs.supplierTags")} value={supplierTags} onChange={setSupplierTags} disabled={submitting || creatingTag} onCreatingChange={setCreatingTag} />
+                  <CategoryTreeFilter mode="assignment" maxSelected={50} selected={supplierTags} onChange={setSupplierTags} disabled={submitting} />
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={submitting || creatingTag}
+                    disabled={submitting}
                     onClick={() => {
                       setAddNewSupplier(false);
                       setNewSupplierName("");
@@ -140,7 +139,7 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
                     type="button"
                     variant="link"
                     className="justify-start px-0 -mt-4"
-                    disabled={submitting || creatingTag}
+                    disabled={submitting}
                     onClick={() => setAddNewSupplier(true)}
                   >
                     {t("catalogs.addNewSupplier")}
@@ -154,14 +153,14 @@ export function UploadCatalogDialog({ onClose, onUploaded }: UploadCatalogDialog
                 <FormField label={t("catalogs.versionOptional")} name="version" value={version} onChange={setVersion} />
               </div>
               <p>{t("catalogs.catalogCategories")}</p>
-              <TagSelector label={t("catalogs.catalogCategories")} value={catalogTags} onChange={setCatalogTags} disabled={submitting || creatingTag} onCreatingChange={setCreatingTag} />
+              <CategoryTreeFilter mode="assignment" maxSelected={50} selected={catalogTags} onChange={setCatalogTags} disabled={submitting} />
             </FieldGroup>
           </ScrollArea>
           <DialogFooter>
             <DialogClose asChild>
               <Button type="button" variant="outline">{t("common.cancel")}</Button>
             </DialogClose>
-            <Button type="submit" disabled={submitting || creatingTag}>
+            <Button type="submit" disabled={submitting}>
               {submitting ? t("catalogs.uploading") : t("suppliers.upload")}
             </Button>
           </DialogFooter>

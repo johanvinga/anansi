@@ -15,6 +15,8 @@ interface CategoryTreePanelProps {
   index: TaxonomyIndex;
   selectedId?: string;
   expandedIds: Set<string>;
+  filterQuery: string;
+  onFilterQueryChange: (query: string) => void;
   onSelect: (categoryId: string) => void;
   onToggleExpand: (categoryId: string) => void;
   onExpandAll: () => void;
@@ -28,6 +30,8 @@ export function CategoryTreePanel({
   index,
   selectedId,
   expandedIds,
+  filterQuery,
+  onFilterQueryChange,
   onSelect,
   onToggleExpand,
   onExpandAll,
@@ -37,8 +41,7 @@ export function CategoryTreePanel({
   className,
 }: CategoryTreePanelProps) {
   const { t } = useTranslation();
-  const [filterQuery, setFilterQuery] = useState("");
-  const [debouncedFilter, setDebouncedFilter] = useState("");
+  const [debouncedFilter, setDebouncedFilter] = useState(() => filterQuery.trim());
 
   useEffect(() => {
     const trimmed = filterQuery.trim();
@@ -106,7 +109,7 @@ export function CategoryTreePanel({
             aria-label={t("categories.filterTreeLabel")}
             placeholder={t("categories.filterTreePlaceholder")}
             value={filterQuery}
-            onChange={(event) => setFilterQuery(event.target.value)}
+            onChange={(event) => onFilterQueryChange(event.target.value)}
             className="h-8 bg-transparent text-xs"
           />
           {filterQuery ? (
@@ -114,7 +117,7 @@ export function CategoryTreePanel({
               <button
                 type="button"
                 aria-label={t("common.clear")}
-                onClick={() => setFilterQuery("")}
+                onClick={() => onFilterQueryChange("")}
                 className="flex size-5 items-center justify-center rounded-sm text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3.5" aria-hidden="true" />

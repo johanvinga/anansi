@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Version | 0.3 |
+| Version | 0.4 |
 | Status | Confirmed – ready for implementation |
-| Date | 2026-11-21 |
+| Date | 2026-12-18 |
 
 ---
 
@@ -17,16 +17,17 @@ A web application that lets authenticated users manage **suppliers**, the **asse
 - Secure login for users.
 - Create and maintain suppliers with a name, an address, contacts, and directly assigned categories; supplier category summaries also include product categories.
 - Attach supporting files of any type to each supplier.
-- Link products to suppliers with a name and supplier SKU, and optional cost, currency and minimum quantity for catalog imports.
+- Link products to suppliers with a name and, when available, a supplier SKU; include optional cost, currency and minimum quantity for catalog imports.
 - Define reusable **attribute sets** (for example, "MDF Panel" or "Paint") containing custom fields, and apply them to products.
 - Browse and filter suppliers, products and catalogs using a shared category hierarchy.
+- Generate white-label PDF catalogs from supplier catalogs, with permanent product codes and a product CSV export.
 
 ### 1.2 Non-Goals (this release)
 
 - Purchase orders, inventory levels, or pricing history.
 - Multi-tenant (organization-level) separation.
 - Supplier self-service portal.
-- Import/export of spreadsheets (may be added later).
+- Spreadsheet import/export is otherwise out of scope; the branded catalog product CSV export in FR-WLC is an exception. Price-list import remains separate.
 
 ### 1.3 Terminology
 
@@ -37,8 +38,11 @@ A web application that lets authenticated users manage **suppliers**, the **asse
 | Category | A node in a shared hierarchy, directly assignable to suppliers, products or catalogs. Ancestor membership is derived; supplier summaries also include product-inherited categories. |
 | Asset | A file of any type attached to a supplier. |
 | Catalog | A named, versioned PDF price or product catalog attached to a supplier. A catalog is a separate entity from an asset. |
+| Branded Catalog | A versioned, branded PDF generated from a source catalog and linked to its supplier and source catalog. |
 | Product | An item provided by a supplier. |
-| Supplier SKU | The supplier's own identifier for a product. Unique per supplier. |
+| Supplier SKU | The supplier's own identifier for a product. Optional for products created by FR-WLC; unique per supplier when present. |
+| Product Code | A permanent, supplier-prefixed identifier retained on products from the former branded catalog generation workflow. It is distinct from the supplier SKU. |
+| Product Image | A private image owned by a product. A product may have zero or more images. |
 | Attribute Set | A named template containing attribute fields. |
 | Attribute Field | A single typed property within an attribute set (for example, Width). |
 | Attribute Value | The value of an attribute field for a specific product. |
@@ -61,6 +65,10 @@ A web application that lets authenticated users manage **suppliers**, the **asse
 | D10 | Locales | English (`en`) and French (`fr`) are the supported locales for translatable data. Each translatable field is stored as one column per locale (see section 5). |
 | D11 | Creation UX | Creating a category, attribute set, product, or supplier opens a modal dialog, the same pattern as creating a catalog. List pages do not use inline text inputs for creation. |
 | D12 | Supplier contacts | Contacts are independent supplier child records. All contact fields are optional, duplicate details are allowed, and contacts are managed after supplier creation from the supplier Details tab. |
+| D13 | Branded catalogs | Admins upload an already branded PDF and select its source catalog. A source may be unassigned; its branded versions are linked when a supplier is assigned. The application does not generate branded catalogs or products using AI. |
+| D14 | Product codes | Existing product codes remain permanent and distinct from supplier SKUs. Uploading a branded catalog does not assign codes. |
+| D15 | Branded catalog content | The uploaded PDF is retained as provided; catalog content and pricing remain the operator's responsibility. |
+| D16 | Product images | A product may have multiple private images. Admins may add, replace, or remove individual images; all authenticated users may view them. |
 
 ---
 
@@ -96,11 +104,11 @@ A web application that lets authenticated users manage **suppliers**, the **asse
 
 | ID | Requirement |
 |---|---|
-| FR-SUP-01 | The user shall be able to create a supplier with: **name** (required, 1–200 chars), **address** (street, city, state/region, postal code, country), and zero or more directly assigned **categories**. |
+| FR-SUP-01 | The user shall be able to create a supplier with: **name** (required, 1–200 chars), **address** (street, city, state/region, postal code, country), zero or more directly assigned **categories**, and an optional product-code prefix for FR-WLC. |
 | FR-SUP-02 | The user shall be able to view a list of suppliers with pagination (default 25 per page). |
 | FR-SUP-03 | The user shall be able to view a single supplier's details. |
-| FR-SUP-04 | The user shall be able to edit a supplier's name, address, and categories. |
-| FR-SUP-05 | An admin shall be able to delete a supplier. Deletion is blocked if the supplier has products (see §8.3). |
+| FR-SUP-04 | The user shall be able to edit a supplier's name, address, categories, and optional product-code prefix. Changing the prefix does not change existing product codes. |
+| FR-SUP-05 | An admin shall be able to delete a supplier. Deletion is blocked if the supplier has products or branded catalog versions (see §8.3 and FR-WLC-19). |
 | FR-SUP-06 | The supplier list shall support filtering by free-text name match. |
 | FR-SUP-07 | Supplier category filtering matches any selected category or its descendants, including direct and product-inherited assignments. Results are not duplicated. |
 | FR-SUP-08 | Supplier name shall be unique (case-insensitive) to prevent accidental duplicates. |
@@ -136,6 +144,7 @@ A web application that lets authenticated users manage **suppliers**, the **asse
 | FR-CAT-07 | Category tree filters allow multiple selections at any level and match any selected category or descendant, without duplicate results. Product lists support an uncategorized filter. |
 | FR-CAT-08 | Existing flat categories become roots during migration; IDs, translated names and direct assignments remain unchanged. |
 | FR-CAT-09 | Category suggestions in catalog imports must be reviewed: reuse unambiguous matches; resolve ambiguous or unknown suggestions by selecting an existing category or approving each new category and parent. A suggestion must be resolved before import; products without a suggestion may remain uncategorized. Import revalidates changes transactionally. |
+| FR-CAT-10 | The category explorer stores the global search in `q` and the tree filter in `tree` URL parameters. Both survive category navigation and reloads; unrelated query parameters are preserved. |
 
 Assignment inputs may identify an existing category with `{ id }`, or explicitly
 create one with `{ name, parentId }` (`parentId: null` selects the root). Explicit
@@ -169,7 +178,7 @@ or create a root, but reject ambiguous names.
 | FR-CLG-04 | The user shall be able to list a supplier's catalogs with name, version, weight, and last updated date. |
 | FR-CLG-05 | The user shall be able to download a catalog. |
 | FR-CLG-06 | An admin may edit a catalog's name, version, supplier and categories. **Last updated** is set automatically to the time of the most recent change. |
-| FR-CLG-07 | The user shall be able to delete a catalog (file and metadata). File removal is recorded transactionally and retried if private storage is unavailable. |
+| FR-CLG-07 | An admin may delete a catalog (file and metadata) only when no branded catalog versions reference it. Otherwise deletion is blocked until those versions are explicitly deleted under FR-WLC-19. File removal is recorded transactionally and retried if private storage is unavailable. |
 | FR-CLG-08 | Full catalog analysis is disabled by default. When enabled, an upload (browser or machine-to-machine) queues asynchronous supplier (Prompt A) and tag (Prompt B) analysis; the upload response itself never waits on Gemini. An admin can also start or rerun analysis manually. Each catalog shall expose `not_processed`, `queued`, `processing`, `metadata_only`, `processed`, or `failed` status, plus job progress and errors. The global catalog list can be filtered by analysis status. `metadata_only` means the supplier metadata analysis (Prompt A) has completed but the tag analysis (Prompt B) has not; `processed` means the tag analysis completed. |
 | FR-CLG-09 | Prompt A (supplier metadata) renders and OCRs only the first four and last three PDF pages, deduplicates overlap, bounds rendered images, and sends Gemini those page images rather than the whole PDF; it does not send the existing tag list. It extracts visibly evidenced supplier contact methods (including email, phone, WhatsApp, and WeChat) and other company details from those selected pages. Prompt B may send the whole PDF but shall not send the existing tag catalog. It returns only distinct free-text catalog tag names, without product candidates, confidence, source pages or excerpts. The application resolves names outside Gemini using normalized exact and fuzzy English/French matching, then stores resolved bilingual names for review and application. Output is unverified and is validated before storage. |
 | FR-CLG-10 | New tag analyses do not extract product or attribute candidates. Previously stored candidates remain available for review and import while their analysis is the latest eligible job; rerunning tag analysis replaces those candidates for review. Analysis shall not create products or attribute sets automatically. An admin may retry a failed or completed analysis. |
@@ -184,6 +193,21 @@ or create a root, but reject ambiguous names.
 | FR-CLG-16 | On a supplier's Catalogs tab, admins shall see one upload button. Selecting it opens a shadcn dialog containing the supplier-scoped catalog upload fields; the upload form shall not remain inline on the tab. |
 | FR-CLG-17 | Authenticated users may open a catalog workspace at a stable route. The server shall stream catalog PDFs inline from a protected endpoint without exposing storage URLs. Catalog metadata views and inline PDF views shall be audited separately. Previous and next navigation retains the list's browsing order when analysis changes the current catalog. After deletion, the workspace opens the next catalog, or returns to the list if there is none. |
 | FR-CLG-18 | The catalog workspace shall preserve the open PDF while an admin creates a product for the same supplier. The MVP shall provide a split view with the browser-native PDF viewer, a product creation form, and an editable 1-based source page number sent with the product. Catalog and product state shall remain available while the form saves or is reset. |
+
+### 4.4B Branded Catalog Uploads (FR-WLC)
+
+| ID | Requirement |
+|---|---|
+| FR-WLC-01 | An admin may upload an already branded PDF from a supplier's branded catalogs tab after selecting one of that supplier's source catalogs, or directly from any source catalog workspace. If the source is unassigned, the branded version is initially unassigned too. |
+| FR-WLC-02 | The PDF is validated for MIME type, signature and the session upload size limit, stored privately, and retained unchanged. Upload does not use AI, generate a PDF or create or update products. |
+| FR-WLC-13 | Each uploaded version retains its source catalog and optional supplier links and receives the next version number for that source. Assigning a supplier to a catalog also links its unassigned branded versions to that supplier. Existing branded versions remain accessible. |
+| FR-WLC-17 | All authenticated users may list, preview and download branded PDFs. Only admins may upload or delete them. No public links are created; existing authentication, CSRF, private-file and audit requirements apply. |
+| FR-WLC-20 | Authenticated users may open an embedded branded PDF workspace with page selection and previous/next browsing within the filtered branded catalog list. The workspace links to version details and uses the protected, audited PDF view endpoint. Existing versions without a PDF display an unavailable state. |
+| FR-WLC-18 | The application does not verify copyright or redistribution permission. Operators are responsible for ensuring they are authorized to modify and redistribute each source catalog. |
+| FR-WLC-19 | Deleting a supplier or source catalog is blocked while branded catalog versions reference it. An admin may explicitly delete a terminal branded catalog version; active versions must first be cancelled. Deletion removes that version's private PDF, CSV, report, and version-specific records using the durable cleanup process, but never deletes or changes products, product codes/reservations, product images, or audit history. |
+
+Existing generated versions and their associated outputs remain available, but
+new AI conversions cannot be started or retried.
 
 ### 4.5 Attribute Sets (FR-ATS)
 
@@ -219,8 +243,8 @@ or create a root, but reject ambiguous names.
 | ID | Requirement |
 |---|---|
 | FR-PRD-01 | The user shall be able to create a product linked to exactly one supplier. |
-| FR-PRD-02 | A product shall have a **name** (English and French, 1–200 chars) and **supplier SKU**. Manual creation also requires **minimum quantity** (integer ≥ 0), **cost** (decimal ≥ 0, up to 2 decimal places), and **currency** (ISO 4217). Catalog imports may leave these three fields unset; editing a product may preserve or clear them. |
-| FR-PRD-03 | Supplier SKU shall be unique per supplier (case-insensitive). The same SKU may exist under different suppliers. |
+| FR-PRD-02 | A product shall have a **name** (English and French, 1–200 chars) and, when available, a **supplier SKU**. Manual creation requires a non-empty supplier SKU; legacy generated products may have none. Manual creation also requires **minimum quantity** (integer ≥ 0), **cost** (decimal ≥ 0, up to 2 decimal places), and **currency** (ISO 4217). Catalog imports may leave these three fields unset; editing a product may preserve or clear them. |
+| FR-PRD-03 | A non-null supplier SKU shall be unique per supplier (case-insensitive). The same SKU may exist under different suppliers. |
 | FR-PRD-04 | A product may optionally be assigned one attribute set. |
 | FR-PRD-05 | When an attribute set is assigned, the product form shall render that set's fields and validate values against their types, units, and required flags. |
 | FR-PRD-06 | Attribute values shall be stored per product and per field. |
@@ -231,7 +255,18 @@ or create a root, but reject ambiguous names.
 | FR-PRD-11 | The product create and edit forms shall include the name and description fields in both locales. The product detail view shows the description in the active language, falling back to English. |
 | FR-PRD-10 | Products shall display their cost with the product's own currency. |
 | FR-PRD-12 | A product may have zero or more categories. Product create/edit forms shall allow admins to assign categories; supplier category summaries inherit the categories of their products (FR-SUP-11). |
-| FR-PRD-13 | A product imported from a catalog shall retain the source catalog and all distinct 1-based physical PDF page numbers on which it was identified. Manually created products may have no catalog source. |
+| FR-PRD-13 | A product imported from a catalog shall retain the source catalog and all distinct 1-based physical PDF page numbers on which it was identified. Legacy generated branded catalog products retain their version and generated PDF page references. Manually created products may have no catalog source. |
+| FR-PRD-14 | Existing internal product codes are retained; uploading branded PDFs does not assign codes. Product codes are globally unique and immutable, are never reused after product deletion, and do not change when a supplier is renamed. |
+
+### 4.6A Product Images (FR-IMG)
+
+| ID | Requirement |
+|---|---|
+| FR-IMG-01 | A product may have zero or more distinct images. Existing products start with an empty image collection. |
+| FR-IMG-02 | Admins may add, replace, or remove individual product images. Replacing or removing one image shall not affect the product's other images. All authenticated users may view images; only admins may mutate them. |
+| FR-IMG-03 | Product images are private, product-owned files. Deleting a source catalog clears the image's nullable source-catalog reference but does not delete the image. Deleting a product removes its image metadata and queues its private files for durable cleanup. |
+| FR-IMG-04 | Catalog image review shall allow an admin to select any number of image candidates for a product, including none. Only confirmed product import attaches selected candidates; analysis alone does not create products or attach images. Selected images are copied into product-owned storage and survive reanalysis and catalog deletion. |
+| FR-IMG-05 | Product details shall display the image collection to all authenticated users. Admins may manage images from the product UI; standard users shall not see mutation controls. |
 
 ### 4.7 Supplier Detail View (FR-UI)
 
@@ -240,13 +275,15 @@ or create a root, but reject ambiguous names.
 | FR-UI-01 | The supplier detail page shall have tabs: **Details**, **Categories**, **Assets**, **Catalogs**, **Products**. |
 | FR-UI-02 | The attribute set builder shall support drag-and-drop reordering of fields. |
 | FR-UI-03 | Forms shall display inline validation errors. |
-| FR-UI-04 | Destructive actions (delete supplier, delete supplier contact, delete product, delete asset, change attribute set) shall require confirmation. |
+| FR-UI-03A | Attribute and tag management and attribute values are hidden in the UI. Existing data and API functionality remain intact; editing products or suppliers without these fields must not overwrite their stored values. Category controls remain available. |
+| FR-UI-04 | Destructive actions (delete supplier, delete supplier contact, delete product, remove a product image, delete asset, delete a branded catalog version, change attribute set) shall require confirmation. |
 | FR-UI-05 | All UI components in the React app shall come from shadcn/ui (https://ui.shadcn.com). |
 | FR-UI-06 | Admins may select individual rows or a whole page of suppliers, products or catalogs for deletion. Paginated lists offer selection of all records matching the current filters across pages. A confirmation warns about the scope and consequences. Each deletion follows existing authorization, audit and dependency rules; failures are reported individually while remaining selections are processed. |
 | FR-UI-07 | The Details tab shall display a Contacts card to the left of the Address card at wide breakpoints and stack the cards on smaller screens. The Contacts card remains visible while the supplier address form is open. The existing supplier address edit remains responsible only for supplier identity, address, and categories. |
 | FR-UI-08 | The Contacts card shall list all contacts newest first. Each contact shall show labeled first/last-name, email, phone, and WeChat ID values, using an em dash for null values. Non-empty email values shall render as `mailto:` links; phone and WeChat values shall be plain text. A fully empty contact remains a visible list item. |
 | FR-UI-09 | The Contacts card shall show an Add Contact button to admins. Add and edit shall open a shadcn `Dialog` with all five inputs, Cancel, and Save. Inline field and request errors follow FR-MODAL-03 and the dialog remains open after validation failure. |
 | FR-UI-10 | Each contact row shall show admin-only edit and delete actions. Delete shall open a confirmation dialog and only remove that contact after confirmation. Standard users see no contact mutation controls. |
+| FR-UI-11 | Branded catalog details shall show each version and its status. Admins may delete terminal versions after confirmation; explain that output files and version-specific records are removed while products, product codes, and product images remain. If supplier or source-catalog deletion is blocked by branded versions, identify those versions and link to their details. |
 
 ---
 
@@ -267,8 +304,13 @@ Where other requirements say "the user", they apply to admins only. Standard use
 
 | Capability | Standard | Admin |
 |---|---|---|
-| View suppliers, supplier contacts, categories, products, attribute sets, assets, catalogs | Yes | Yes |
+| View suppliers, supplier contacts, categories, products, attribute sets, assets, catalogs, branded catalogs | Yes | Yes |
+| View or manage the application brand profile | No | Yes |
+| View product images | Yes | Yes |
 | Download assets and catalogs | Yes | Yes |
+| Download branded PDFs and product CSVs | Yes | Yes |
+| Upload or delete a branded catalog version | No | Yes |
+| Delete a terminal branded catalog version | No | Yes |
 | Create or edit suppliers, supplier contacts, categories, assets, catalogs, products, attribute sets | No | Yes |
 | Delete suppliers, supplier contacts, categories, assets, catalogs, products, attribute sets | No | Yes |
 | Manage user accounts and reset passwords | No | Yes |
@@ -377,9 +419,15 @@ erDiagram
   SUPPLIER ||--o{ SUPPLIER_CONTACT : has
   SUPPLIER ||--o{ SUPPLIER_ASSET : has
   SUPPLIER ||--o{ CATALOG : has
+  SUPPLIER ||--o{ BRANDED_CATALOG : owns
+  CATALOG ||--o{ BRANDED_CATALOG : source_for
   USER ||--o{ CATALOG : uploads
   SUPPLIER }o--o{ CATEGORY : tagged_with
   SUPPLIER ||--o{ PRODUCT : supplies
+  PRODUCT ||--o| PRODUCT_CODE_RESERVATION : has_code
+  BRANDED_CATALOG ||--o{ BRANDED_CATALOG_PRODUCT : contains
+  PRODUCT ||--o{ BRANDED_CATALOG_PRODUCT : appears_in
+  PRODUCT ||--o{ BRANDED_PRODUCT_IMAGE : has
   ATTRIBUTE_SET ||--o{ ATTRIBUTE_FIELD : defines
   ATTRIBUTE_SET ||--o{ PRODUCT : applied_to
   PRODUCT ||--o{ PRODUCT_ATTRIBUTE_VALUE : has
@@ -424,6 +472,7 @@ erDiagram
 | state_region | varchar(100) | Nullable |
 | postal_code | varchar(20) | Nullable |
 | country | varchar(100) | Nullable |
+| product_code_prefix | varchar | Nullable; unique case-insensitive prefix used by FR-WLC |
 | created_by | UUID | FK → User |
 | created_at | timestamptz | Not null |
 | updated_at | timestamptz | Not null |
@@ -539,7 +588,8 @@ Unique: (attribute_field_id, label).
 | id | UUID | PK |
 | supplier_id | UUID | FK → Supplier, on delete restrict |
 | name | varchar(200) | Not null |
-| supplier_sku | varchar(100) | Not null |
+| supplier_sku | varchar(100) | Nullable for products created by FR-WLC; manual creation still requires it |
+| product_code | varchar | Nullable until the product participates in FR-WLC; globally unique when set |
 | min_quantity | int | Nullable, ≥ 0 when set |
 | cost | numeric(12,2) | Nullable, ≥ 0 when set |
 | currency | char(3) | Nullable, ISO 4217 code when set |
@@ -547,7 +597,82 @@ Unique: (attribute_field_id, label).
 | created_at | timestamptz | Not null |
 | updated_at | timestamptz | Not null |
 
-Unique: (supplier_id, lower(supplier_sku)).
+Unique: (supplier_id, lower(supplier_sku)) where supplier_sku is not null;
+product_code is globally unique where not null.
+
+**ProductCodeReservation**
+
+| Column | Type | Constraints |
+|---|---|---|
+| code | varchar | PK; permanently reserved and never reused |
+| supplier_prefix | varchar | Not null; snapshot used to create the code |
+| product_id | UUID | Nullable FK → Product, on delete set null; unique when set |
+| created_at | timestamptz | Not null |
+
+This registry preserves code uniqueness after a product is deleted. A product's
+`product_code` and registry entry must agree; enforce this invariant in the
+service layer and transaction.
+
+**BrandProfile**
+
+One application-wide profile stores the company/legal name, address and contact
+details, logo storage key, user-supplied brand colors, optional fonts, and
+optional tax/business-registration identifiers. Logo files remain private.
+
+**BrandedCatalog**
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | UUID | PK |
+| supplier_id | UUID | Nullable FK → Supplier, on delete restrict; filled when an unassigned source catalog is assigned |
+| source_catalog_id | UUID | FK → Catalog, on delete restrict |
+| version | int | Not null; unique per source catalog |
+| status | enum | `queued`, `processing`, `partial`, `completed`, `failed`, `cancelled` |
+| pdf_storage_key | varchar(255) | Nullable for legacy versions without a PDF; private |
+| products_csv_storage_key | varchar(255) | Nullable until generated; private |
+| report_storage_key | varchar(255) | Nullable until generated; private |
+| estimated_cost | numeric | Nullable |
+| actual_cost | numeric | Nullable |
+| created_by | UUID | FK → User |
+| created_at | timestamptz | Not null |
+
+Deleting a referenced supplier or source catalog is blocked until all associated
+branded catalog versions have been explicitly deleted (FR-WLC-19).
+
+**BrandedCatalogProduct**
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | UUID | PK |
+| branded_catalog_id | UUID | FK → BrandedCatalog, on delete cascade |
+| product_id | UUID | Nullable FK → Product, on delete set null |
+| product_code | varchar | Product-code snapshot for this version |
+| source_page_numbers | integer[] | Not null; 1-based physical source PDF pages |
+| generated_page_numbers | integer[] | Not null; 1-based physical generated PDF pages |
+| source_language | varchar | Nullable; source language tag |
+| source_text | jsonb | Original-language product text and values, translations, and normalized SI values for this version |
+
+Unique: (branded_catalog_id, product_id) where product_id is not null. The
+generated PDF, product CSV, and version-specific source text remain associated
+with this branded catalog version, including after a product is deleted.
+
+**ProductImage**
+
+| Column | Type | Constraints |
+|---|---|---|
+| id | UUID | PK |
+| product_id | UUID | FK → Product, on delete cascade |
+| storage_key | varchar(255) | Not null, unique; private |
+| mime_type | varchar | Not null |
+| size_bytes | bigint | Not null |
+| source_catalog_id | UUID | Nullable FK → Catalog, on delete set null |
+| source_page_number | int | Nullable; 1-based physical PDF page |
+| created_at | timestamptz | Not null |
+
+Every product may have zero or more distinct images, regardless of how the
+images were added. Product images are private, product-owned files and survive
+source catalog deletion; deleting a product removes its images through the
+durable file-cleanup process.
 
 **ProductAttributeValue**
 
@@ -610,9 +735,9 @@ Base path: `/api/v1`. All responses are JSON except file downloads. Errors use t
 | Method | Path | Description |
 |---|---|---|
 | GET | `/suppliers?page&pageSize&q&category` | List with filters. `category` matches any selected ID or its descendants against direct or product-inherited categories. Pagination follows FR-LST-02. |
-| POST | `/suppliers` | Create. |
-| GET | `/suppliers/{id}` | Detail including effective `categories`, directly assigned `assignedCategories`, and product-derived `inheritedCategories`. |
-| PUT | `/suppliers/{id}` | Update name, address, and directly assigned categories. |
+| POST | `/suppliers` | Create. Admin only. Optional `productCodePrefix` is normalized to uppercase and must be unique case-insensitively. |
+| GET | `/suppliers/{id}` | Detail including effective `categories`, directly assigned `assignedCategories`, product-derived `inheritedCategories`, and nullable `productCodePrefix`. |
+| PUT | `/suppliers/{id}` | Update name, address, directly assigned categories, and optional nullable `productCodePrefix`. Existing product codes do not change when the prefix is updated. Admin only. |
 | DELETE | `/suppliers/{id}` | Delete (see §8.3). |
 
 ### 6.2A Supplier Contacts
@@ -629,6 +754,15 @@ A contact DTO contains `id`, `supplierId`, `firstName`, `lastName`, `email`,
 unknown or mismatched contact IDs return `404 NOT_FOUND`, without revealing
 whether a different supplier owns the contact. Mutating routes require the
 normal authenticated `Origin` check.
+
+### 6.2B Application Brand Profile
+
+| Method | Path | Access | Behavior |
+|---|---|---|---|
+| GET | `/brand-profile` | Admin | Return the application-wide brand profile, if configured. |
+| PUT | `/brand-profile` | Admin | Create or update company/legal identity, contact/address details, colors, optional fonts, and registration identifiers. |
+| PUT | `/brand-profile/logo` | Admin | Upload or replace the private brand logo. |
+| GET | `/brand-profile/logo` | Admin | Stream the private brand logo. |
 
 ### 6.3 Categories
 
@@ -661,7 +795,7 @@ normal authenticated `Origin` check.
 | POST | `/catalogs` | Upload (`multipart/form-data`, field `file`, optional `name`, `version`, `supplierId`, and JSON `tags` containing tag IDs). An omitted name is deduced from the vendor on physical pages 1–3 or generated from the sanitized filename. Admin only. Analysis is queued automatically for new catalogs when enabled. |
 | POST | `/public/catalogs` | Machine-to-machine PDF upload using HTTPS and HTTP Basic with an active admin's email and password. Requires `X-Catalog-Upload: 1`; rejects `Origin` and `Sec-Fetch-*` headers and CORS preflights. Multipart field `file` is required; `name` is optional and follows the same vendor deduction and filename fallback as browser uploads. Returns `201` with `{ catalog }`; no session is created. See [public upload specification](spec/public-catalog-upload-api.md). |
 | POST | `/suppliers/{id}/catalogs` | Upload for an existing supplier using the same fields; catalog categories are merged into that supplier. Admin only. |
-| POST | `/catalogs/populate` | Admin only. Body: `catalogIds` (1–500 UUIDs). For each catalog, queues supplier analysis if it has no supplier and tag analysis if it has no tags. Returns `results: [{ catalogId, outcome }]` where outcome is `queued`, `complete` (nothing missing) or `running`. Returns 503 `FEATURE_DISABLED` when analysis is disabled. |
+| POST | `/catalogs/populate` | Admin only. Body: `catalogIds` (1–500 UUIDs for `immediate`, 1–2000 UUIDs for `batch`) and optional `mode` (`immediate` or `batch`). For each catalog, queues supplier analysis if it has no supplier and tag analysis if it has no tags. Returns `results: [{ catalogId, outcome }]` where outcome is `queued`, `complete` (nothing missing) or `running` (and `runId` for batch mode). Returns 503 `FEATURE_DISABLED` when analysis is disabled. |
 | GET | `/catalogs/{catalogId}/extraction` | Get analysis status, progress, errors, and extracted product candidates. `supplierJobId` identifies the latest supplier analysis when it has completed, independently of the latest overall job, or is null otherwise. Returns 503 `FEATURE_DISABLED` when analysis is disabled. |
 | POST | `/catalogs/{catalogId}/extraction` | Queue a new analysis or retry after a completed/failed run. Admin only. Returns 503 `FEATURE_DISABLED` when analysis is disabled. |
 | POST | `/catalogs/{catalogId}/extraction/preview` | Admin-only, read-only review of the latest completed analysis. Body: `jobId` and distinct zero-based product `indexes`. Returns selected products, missing required information, existing or repeated SKU warnings, extracted attribute examples and possible matches to existing set fields. Preview mappings are suggestions and do not create or import records. |
@@ -669,7 +803,22 @@ normal authenticated `Origin` check.
 | GET | `/catalogs/{catalogId}/download` | Download with `Content-Disposition: attachment`. |
 | GET | `/catalogs/{catalogId}/view` | Authenticated inline PDF stream for the catalog workspace, with `Content-Disposition: inline`, `private, no-store` caching, and a `CATALOG_PDF_VIEW` audit entry. |
 | PATCH | `/catalogs/{catalogId}` | Update `name`, `version`, nullable `supplierId`, and/or `categories` (at least one required). Admin only. |
-| DELETE | `/catalogs/{catalogId}` | Delete the catalog and its file. Admin only. |
+| DELETE | `/catalogs/{catalogId}` | Delete the catalog and its file. Admin only; returns `409 CONFLICT` while branded versions reference it. |
+
+### 6.4B Branded Catalogs
+
+| Method | Path | Access | Behavior |
+|---|---|---|---|
+| POST | `/catalogs/{catalogId}/branded-catalogs` | Admin | Upload multipart `file` and optional `supplierId`, which must match the source catalog's current supplier (omit it for an unassigned catalog). Creates a completed branded PDF version and returns 201. |
+| GET | `/branded-catalogs` | Authenticated user | List branded catalogs and their suppliers; optional `supplierId`, `sourceCatalogId`, `page`, and `pageSize` filters. |
+| GET | `/suppliers/{supplierId}/branded-catalogs` | Authenticated user | List branded catalog versions for the supplier; optional `page` and `pageSize`. |
+| GET | `/branded-catalogs/{brandedCatalogId}` | Authenticated user | Return version status, source links, and available outputs. |
+| POST | `/branded-catalogs/{brandedCatalogId}/cancel` | Admin | Cancel active work; retain completed products and partial outputs. |
+| GET | `/branded-catalogs/{brandedCatalogId}/view` | Authenticated user | Stream the branded PDF inline for optional preview. |
+| GET | `/branded-catalogs/{brandedCatalogId}/download` | Authenticated user | Download the private branded PDF. |
+| GET | `/branded-catalogs/{brandedCatalogId}/products.csv` | Authenticated user | Download the product CSV; `includeSupplierSku=true` opts into the supplier SKU column, which is otherwise omitted. |
+| GET | `/branded-catalogs/{brandedCatalogId}/report.csv` | Authenticated user | Download the processing report. |
+| DELETE | `/branded-catalogs/{brandedCatalogId}` | Admin | Delete a terminal version, its version-specific records, and private output files through the durable cleanup process. Products, codes, images, and audit history are retained. |
 
 ### 6.5 Attribute Sets
 
@@ -697,12 +846,17 @@ normal authenticated `Origin` check.
 
 | Method | Path | Description |
 |---|---|---|
-| GET | `/products?page&pageSize&supplierId&q&category&uncategorized` | Global list. Repeated `category` IDs match any selected category or descendant. `uncategorized=true` also includes products with no direct category (OR with any selected categories). |
+| GET | `/products?page&pageSize&supplierId&q&category&uncategorized` | Global list, including `productCode` when assigned. Repeated `category` IDs match any selected category or descendant. `uncategorized=true` also includes products with no direct category (OR with any selected categories). |
 | GET | `/suppliers/{id}/products` | Products for one supplier. |
 | POST | `/suppliers/{id}/products` | Create product under supplier. Body `name: { en, fr? }` (`fr` defaults to `en`), optional `description: { en?, fr? }` (FR-PRD-10), and optional `categories` (category IDs or names). |
-| GET | `/products/{id}` | Detail including categories and attribute values. |
+| GET | `/products/{id}` | Detail including categories, attribute values, nullable `productCode`, and an `images` array of non-sensitive image metadata. |
 | PUT | `/products/{id}` | Update. Body may include `name`, `description`, `categories`, `attributeSetId`, and `attributeValues`. |
 | DELETE | `/products/{id}` | Delete. |
+| GET | `/products/{id}/images` | List the product's image metadata, without storage keys or public URLs. |
+| POST | `/products/{id}/images` | Admin-only upload of one image; adds to the collection without replacing other images. |
+| GET | `/products/{id}/images/{imageId}` | Authenticated stream of a private product image; audit the view. |
+| PUT | `/products/{id}/images/{imageId}` | Admin-only replacement of one image; preserve all other images. |
+| DELETE | `/products/{id}/images/{imageId}` | Admin-only removal of one image. |
 
 ---
 
@@ -731,11 +885,12 @@ normal authenticated `Origin` check.
 | Entity | Rule |
 |---|---|
 | Supplier.name | Required; trimmed; 1–200 chars; unique case-insensitive. |
+| Supplier.product_code_prefix | Optional; normalized to uppercase; unique case-insensitive. Updating it does not change existing product codes. |
 | SupplierContact fields | Optional and nullable. Trimmed; first name ≤ 100 chars, last name ≤ 100, email ≤ 254, phone number ≤ 50, WeChat ID ≤ 100. A fully null record is valid. Duplicate field values are valid. |
 | SupplierContact.email | Empty values become null; otherwise a syntactically valid email address. |
 | Category.name | Required; trimmed; 1–100 chars; unique case-insensitive among siblings. |
 | Product.name | Required; trimmed; 1–200 chars. |
-| Product.supplier_sku | Required; trimmed; 1–100 chars; unique per supplier. |
+| Product.supplier_sku | Required and trimmed for manual creation; nullable for FR-WLC products; when present, 1–100 chars and unique per supplier. |
 | Product.min_quantity | Integer; ≥ 0. |
 | Product.cost | Decimal; ≥ 0; max 2 decimal places. |
 | Product.currency | Valid ISO 4217 alphabetic code (for example `USD`, `EUR`). |
@@ -769,14 +924,15 @@ normal authenticated `Origin` check.
 
 | Action | Behavior |
 |---|---|
-| Delete supplier | Blocked if the supplier has products. Contacts, assets and their files are deleted. Catalogs and their files are retained and become unassigned. |
+| Delete supplier | Blocked if the supplier has products or branded catalog versions. Contacts, assets and their files are deleted. Catalogs and their files are retained and become unassigned. |
 | Delete supplier contact | Deletes only the selected contact. |
 | Delete category | Removes direct supplier, product and catalog links and promotes immediate children, subject to sibling-name conflicts. |
 | Delete attribute set | Blocked if any product references it. |
 | Delete attribute field | Archived if any product has a value for it; otherwise deleted. |
-| Delete product | Deletes its attribute values. |
+| Delete product | Deletes its attribute values and image metadata; private image files are removed through the durable cleanup process. |
 | Delete asset | Deletes the stored file and metadata. |
-| Delete catalog | Deletes the stored file and metadata. |
+| Delete catalog | Blocked while branded catalog versions reference it; otherwise deletes the stored file and metadata. |
+| Delete branded catalog version | Admin-only; active versions must be cancelled first. Removes version outputs and version-specific records, but not products, product codes/reservations, product images, or audit history. File cleanup uses the durable cleanup process. |
 
 ---
 
@@ -819,12 +975,20 @@ normal authenticated `Origin` check.
 | Table | Index | Purpose |
 |---|---|---|
 | Supplier | `lower(name)` unique | Duplicate prevention, search. |
+| Supplier | `lower(product_code_prefix)` unique where set | Supplier code-prefix uniqueness for FR-WLC. |
 | Category | `(parent_id, name_key)` unique, including roots | Sibling duplicate prevention. |
 | SupplierCategory | `category_id` | Supplier category search. |
 | ProductCategory | `category_id` | Product and inherited supplier category search. |
 | Product | `supplier_id` | Supplier product list. |
-| Product | `(supplier_id, lower(supplier_sku))` unique | SKU uniqueness. |
+| Product | `(supplier_id, lower(supplier_sku))` unique where set | Supplier SKU uniqueness. |
+| Product | `product_code` unique where set | Global product-code uniqueness. |
 | Product | `lower(name)` | Name search. |
+| ProductCodeReservation | `code` unique | Prevent product-code reuse after product deletion. |
+| ProductCodeReservation | `product_id` unique where set | At most one reserved code per product. |
+| BrandedCatalog | `(source_catalog_id, version)` unique | Versioned branded outputs for a source catalog. |
+| BrandedCatalog | `supplier_id` | Supplier branded-catalog list. |
+| BrandedCatalogProduct | `(branded_catalog_id, product_id)` unique where product is set | Product references per branded version. |
+| ProductImage | `(product_id, created_at, id)` | Stable product image listing. |
 | SupplierAsset | `supplier_id` | Asset list. |
 | SupplierContact | `(supplier_id, created_at desc, id desc)` | Supplier contact list in deterministic newest-first order. |
 | Catalog | `supplier_id` | Catalog list. |
@@ -872,7 +1036,7 @@ Gemini generation responses log the job ID, prompt, model and available input, o
 | 404 | `NOT_FOUND` | Resource does not exist. |
 | 409 | `CONFLICT` | Duplicate name or SKU, or delete blocked by references. |
 | 413 | `PAYLOAD_TOO_LARGE` | Upload exceeds limit. |
-| 415 | `UNSUPPORTED_MEDIA_TYPE` | Non-PDF catalog upload. |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | Unsupported upload media type, including catalog and product-image uploads. |
 | 429 | `RATE_LIMITED` | Too many login attempts. |
 | 500 | `INTERNAL_ERROR` | Unhandled error (generic message returned). |
 
@@ -889,6 +1053,23 @@ Gemini generation responses log the job ID, prompt, model and available input, o
 | Security | Authorization on every route, upload validation, CSRF | Automated tests + manual review |
 
 Acceptance tests must cover every requirement ID in §4.
+
+Branded catalog tests shall additionally cover:
+
+- Admin-only PDF uploads, standard read/download access, CSRF/Origin
+  enforcement, MIME and signature validation, and private PDF streams.
+- Source catalog and supplier ownership, concurrent version allocation, audit
+  records, and preservation of existing products and versions.
+- Supplier/source-catalog deletion conflicts while branded versions exist;
+  admins can delete only terminal versions after confirmation. Active versions
+  must be cancelled first. Version deletion removes outputs/associations through
+  durable cleanup while leaving products, codes, images, and audit history
+  intact; blocked-delete UI links to the affected versions.
+- Multiple private images per product across manual uploads, catalog imports,
+  and branded catalogs; replacing or deleting one image leaves the others
+  intact, and source-catalog deletion does not remove product-owned image files.
+- Product and source-catalog deletion clean up private image files and null
+  image source-catalog references without leaving storage or database orphans.
 
 Supplier contact tests shall additionally cover:
 
@@ -916,6 +1097,7 @@ Supplier contact tests shall additionally cover:
 | M2 | Suppliers, supplier contacts, categories, supplier assets, supplier catalogs (FR-SUP, FR-SCT, FR-CAT, FR-AST, FR-CLG) | Supplier/contact CRUD works; PDF upload and download verified. |
 | M3 | Attribute sets, products, dynamic attribute forms (FR-ATS, FR-PRD) | Products created with attribute values per set. |
 | M4 | UI polish, tests, security review, Docker Compose (FR-UI, NFR) | All tests green; security checklist complete. |
+| M5 | Branded catalog uploads, legacy product-code/CSV support, and multi-image product support (FR-WLC, FR-PRD-14, FR-IMG) | Uploaded branded PDFs and retained legacy outputs are private, traceable, and covered by tests. |
 
 ---
 
@@ -923,7 +1105,7 @@ Supplier contact tests shall additionally cover:
 
 - Full-text search across suppliers and products.
 - Additional data types (multi-select, file attributes, currency).
-- Product import/export (CSV, Excel).
+- Spreadsheet import/export remains out of scope except for the branded catalog product CSV in FR-WLC; Excel export is not included.
 - Cloud object storage (S3 / Azure Blob).
 - Product price history.
 

@@ -3,7 +3,6 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useState } from "react";
 import { Package, Pencil, Plus, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,7 +22,7 @@ import { useBulkDelete } from "../../hooks/use-bulk-delete";
 import { DirectoryListLayout } from "../../components/directory-list-layout";
 import { EntityMonogram } from "../../components/entity-monogram";
 import { ErrorAlert, SuccessAlert } from "../../components/error-alert";
-import { TagFilter } from "../../components/tag-filter";
+import { CategoryTreeFilter } from "../../components/category-tree-filter";
 import { IconAction } from "../../components/icon-action";
 import { PageLayout } from "../../components/page-layout";
 import { PaginationControls } from "../../components/pagination-controls";
@@ -31,12 +30,14 @@ import { SearchForm } from "../../components/search-form";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
 import { ProductForm } from "./product-form";
+import { ProductImageGallery } from "./product-image-gallery";
 import { PinItemButton } from "../../components/pin-item-button";
 import { ShareItemButton } from "../../components/share-item-button";
 import { usePagedList, usePageClamp } from "../../lib/use-paged-list";
 
 function productSelectionItem(product: ProductSummary) {
-  return { id: product.id, label: `${localize(product.name)} (${product.supplierSku})` };
+  const sku = product.supplierSku ? ` (${product.supplierSku})` : "";
+  return { id: product.id, label: `${localize(product.name)}${sku}` };
 }
 
 interface ProductsPanelProps {
@@ -141,11 +142,11 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
   const localizedDescription = viewing
     ? localize({ en: viewing.description.en ?? "", fr: viewing.description.fr ?? "" })
     : "";
-  const columnCount = (supplierId ? 6 : 7) + (isAdmin ? 1 : 0);
+  const columnCount = (supplierId ? 5 : 6) + (isAdmin ? 1 : 0);
 
   const filterControls = (
     <>
-      <TagFilter
+      <CategoryTreeFilter
         selected={categoryIds}
         onChange={(ids) => list.setFilters("tag", ids)}
         uncategorized={uncategorized}
@@ -184,7 +185,6 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
             {supplierId ? null : <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("products.supplier")}</TableHead>}
             <TableHead className="hidden py-3 text-right text-xs font-medium text-muted-foreground md:table-cell">{t("products.minQty")}</TableHead>
             <TableHead className="hidden py-3 text-right text-xs font-medium text-muted-foreground md:table-cell">{t("products.cost")}</TableHead>
-            <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("products.attributeSet")}</TableHead>
             <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground lg:table-cell">{t("products.updated")}</TableHead>
             <TableHead className="py-3 pr-5 text-right text-xs font-medium text-muted-foreground"><span className="sr-only">{t("suppliers.actions")}</span></TableHead>
           </TableRow>
@@ -210,7 +210,7 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                         {productName}
                       </Button>
                       <span className="block truncate font-mono text-xs text-muted-foreground">
-                        {product.supplierSku}
+                        {product.supplierSku ?? "—"}
                       </span>
                     </div>
                   </div>
@@ -218,9 +218,6 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                 {supplierId ? null : <TableCell className="hidden py-3.5 text-sm md:table-cell">{product.supplierName}</TableCell>}
                 <TableCell className="hidden py-3.5 text-right text-sm tabular-nums md:table-cell">{product.minQuantity ?? "—"}</TableCell>
                 <TableCell className="hidden py-3.5 text-right text-sm tabular-nums md:table-cell">{formatMoney(product.cost, product.currency)}</TableCell>
-                <TableCell className="hidden py-3.5 md:table-cell">
-                  {product.attributeSet ? <Badge variant="info">{localize(product.attributeSet.name)}</Badge> : "—"}
-                </TableCell>
                 <TableCell className="hidden py-3.5 text-sm text-muted-foreground tabular-nums lg:table-cell">{formatDateShort(product.updatedAt)}</TableCell>
                 <TableCell className="py-3.5 pr-5">
                   <div className="flex justify-end gap-1">
@@ -352,6 +349,12 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
             {!viewing && detailQuery.error ? <ErrorAlert message={errorMessage(detailQuery.error)} /> : null}
             {viewing ? (
               <>
+                <ProductImageGallery
+                  productId={viewing.id}
+                  productName={viewing.name}
+                  images={viewing.images}
+                  isAdmin={isAdmin}
+                />
                 <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   <div>
                     <dt className="text-muted-foreground">{t("products.supplier")}</dt>
@@ -359,17 +362,11 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                   </div>
                   <div>
                     <dt className="text-muted-foreground">{t("products.supplierSku")}</dt>
-                    <dd className="font-mono text-sm">{viewing.supplierSku}</dd>
+                    <dd className="font-mono text-sm">{viewing.supplierSku ?? "—"}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">Tags</dt>
-                    <dd className="mt-1 flex flex-wrap gap-1">
-                      {viewing.tags.length > 0
-                        ? viewing.tags.map((tag) => (
-                            <Badge key={tag.id} variant="secondary">{localize(tag.name)}</Badge>
-                          ))
-                        : "—"}
-                    </dd>
+                    <dt className="text-muted-foreground">{t("products.productCode")}</dt>
+                    <dd className="font-mono text-sm">{viewing.productCode ?? "—"}</dd>
                   </div>
                   <div>
                     <dt className="text-muted-foreground">{t("products.minimumQuantity")}</dt>
@@ -380,15 +377,47 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                     <dd>{formatMoney(viewing.cost, viewing.currency)}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted-foreground">{t("products.attributeSet")}</dt>
-                    <dd>{viewing.attributeSet ? localize(viewing.attributeSet.name) : "—"}</dd>
-                  </div>
-                  <div>
                     <dt className="text-muted-foreground">{t("products.catalogSource")}</dt>
-                    <dd>
-                      {viewing.catalogSource
-                        ? `${viewing.catalogSource.name} · ${t("products.catalogPages")}: ${viewing.catalogSource.pageNumbers.join(", ")}`
-                        : "—"}
+                    <dd className="space-y-2">
+                      {viewing.catalogSource ? (
+                        <div>
+                          <p>{viewing.catalogSource.name}</p>
+                          <div className="flex flex-wrap gap-x-2">
+                            {viewing.catalogSource.pageNumbers.map((pageNumber) => (
+                              <a
+                                key={pageNumber}
+                                className="text-sm underline underline-offset-4 hover:text-foreground"
+                                href={`/api/v1/catalogs/${viewing.catalogSource!.id}/view#page=${pageNumber}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={t("products.openSourcePage", { page: pageNumber })}
+                              >
+                                {pageNumber}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      ) : null}
+                      {viewing.brandedCatalogReferences.map((reference) => (
+                        <div key={reference.brandedCatalogId}>
+                          <p className="text-sm">{t("products.brandedCatalogVersion", { version: reference.version })}</p>
+                          <div className="flex flex-wrap gap-x-2">
+                            {reference.generatedPageNumbers.map((pageNumber) => (
+                              <a
+                                key={pageNumber}
+                                className="text-sm underline underline-offset-4 hover:text-foreground"
+                                href={`/api/v1/branded-catalogs/${reference.brandedCatalogId}/view#page=${pageNumber}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={t("products.openGeneratedPage", { page: pageNumber })}
+                              >
+                                {pageNumber}
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                      {!viewing.catalogSource && viewing.brandedCatalogReferences.length === 0 ? "—" : null}
                     </dd>
                   </div>
                 </dl>
@@ -398,24 +427,6 @@ export function ProductsPanel({ supplierId, isAdmin, initialProductId }: Product
                     {localizedDescription || t("products.noDescription")}
                   </p>
                 </section>
-                {viewing.attributeValues.length > 0 ? (
-                  <section className="space-y-2 border-t pt-4">
-                    <h3 className="font-medium">{t("attributes.title")}</h3>
-                    <dl className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      {viewing.attributeValues.map((attribute) => (
-                        <div key={attribute.fieldId}>
-                          <dt className="text-muted-foreground">{localize(attribute.name)}</dt>
-                          <dd>
-                            {attribute.optionLabel ? localize(attribute.optionLabel)
-                              : typeof attribute.value === "boolean" ? t(attribute.value ? "catalogs.importYes" : "catalogs.importNo")
-                              : attribute.value ?? "—"}
-                            {attribute.unit ? ` ${attribute.unit}` : ""}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </section>
-                ) : null}
               </>
             ) : null}
           </DialogContent>

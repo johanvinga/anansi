@@ -45,6 +45,15 @@ enum CatalogBatchChunkStatus {
   failed
 }
 
+enum BrandedCatalogStatus {
+  queued
+  processing
+  partial
+  completed
+  failed
+  cancelled
+}
+
 enum CatalogAnalysisPrompt {
   supplier
   tags
@@ -68,41 +77,46 @@ model User {
   createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  sessions         Session[]
-  auditLogs        AuditLog[]
-  suppliersCreated Supplier[]      @relation("SupplierCreatedBy")
-  assetsUploaded   SupplierAsset[] @relation("AssetUploadedBy")
-  catalogsUploaded Catalog[]       @relation("CatalogUploadedBy")
-  batchRunsCreated CatalogBatchRun[] @relation("CatalogBatchRunCreatedBy")
-  pinnedItems      PinnedItem[]
-  sentShares       SharedItem[]     @relation("SharedItemSender")
-  receivedShares   SharedItem[]     @relation("SharedItemRecipient")
+  sessions               Session[]
+  auditLogs              AuditLog[]
+  suppliersCreated       Supplier[]        @relation("SupplierCreatedBy")
+  assetsUploaded         SupplierAsset[]   @relation("AssetUploadedBy")
+  catalogsUploaded       Catalog[]         @relation("CatalogUploadedBy")
+  batchRunsCreated       CatalogBatchRun[] @relation("CatalogBatchRunCreatedBy")
+  brandedCatalogsCreated BrandedCatalog[]  @relation("BrandedCatalogCreatedBy")
+  pinnedItems            PinnedItem[]
+  sentShares             SharedItem[]      @relation("SharedItemSender")
+  receivedShares         SharedItem[]      @relation("SharedItemRecipient")
 
   @@map("users")
 }
 
 model Supplier {
-  id          String   @id @default(uuid()) @db.Uuid
-  name        String   @db.VarChar(200)
+  id                      String   @id @default(uuid()) @db.Uuid
+  name                    String   @db.VarChar(200)
   /// Lowercased name; enforces case-insensitive uniqueness (FR-SUP-08).
-  nameKey     String   @unique @map("name_key") @db.VarChar(200)
-  street      String?  @db.VarChar(200)
-  city        String?  @db.VarChar(100)
-  stateRegion String?  @map("state_region") @db.VarChar(100)
-  postalCode  String?  @map("postal_code") @db.VarChar(20)
-  country     String?  @db.VarChar(100)
-  website     String?  @db.VarChar(500)
-  createdById String?  @map("created_by_id") @db.Uuid
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  nameKey                 String   @unique @map("name_key") @db.VarChar(200)
+  street                  String?  @db.VarChar(200)
+  city                    String?  @db.VarChar(100)
+  stateRegion             String?  @map("state_region") @db.VarChar(100)
+  postalCode              String?  @map("postal_code") @db.VarChar(20)
+  country                 String?  @db.VarChar(100)
+  website                 String?  @db.VarChar(500)
+  productCodePrefix       String?  @map("product_code_prefix") @db.VarChar(32)
+  productCodeNextSequence Int      @default(1) @map("product_code_next_sequence")
+  createdById             String?  @map("created_by_id") @db.Uuid
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  createdBy  User?              @relation("SupplierCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
-  contacts   SupplierContact[]
-  tags       SupplierTag[]
-  assets     SupplierAsset[]
-  catalogs   Catalog[]
-  products   Product[]
+  createdBy       User?             @relation("SupplierCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  contacts        SupplierContact[]
+  tags            SupplierTag[]
+  assets          SupplierAsset[]
+  catalogs        Catalog[]
+  products        Product[]
+  brandedCatalogs BrandedCatalog[]
 
+  @@index([productCodePrefix])
   @@map("suppliers")
 }
 
@@ -141,9 +155,9 @@ model AttributeSet {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  fields   AttributeField[]
+  fields       AttributeField[]
   sharedFields AttributeSetField[]
-  products Product[]
+  products     Product[]
 
   @@map("attribute_sets")
 }
@@ -171,14 +185,14 @@ model AttributeField {
 }
 
 model AttributeSetField {
-  attributeSetId String @map("attribute_set_id") @db.Uuid
-  attributeFieldId String @map("attribute_field_id") @db.Uuid
-  isRequired Boolean @default(false) @map("is_required")
-  isArchived Boolean @default(false) @map("is_archived")
-  sortOrder Int @map("sort_order")
+  attributeSetId   String  @map("attribute_set_id") @db.Uuid
+  attributeFieldId String  @map("attribute_field_id") @db.Uuid
+  isRequired       Boolean @default(false) @map("is_required")
+  isArchived       Boolean @default(false) @map("is_archived")
+  sortOrder        Int     @map("sort_order")
 
-  attributeSet AttributeSet @relation(fields: [attributeSetId], references: [id], onDelete: Cascade)
-  field AttributeField @relation(fields: [attributeFieldId], references: [id], onDelete: Restrict)
+  attributeSet AttributeSet   @relation(fields: [attributeSetId], references: [id], onDelete: Cascade)
+  field        AttributeField @relation(fields: [attributeFieldId], references: [id], onDelete: Restrict)
 
   @@id([attributeSetId, attributeFieldId])
   @@index([attributeFieldId])
@@ -200,34 +214,37 @@ model AttributeOption {
 }
 
 model Product {
-  id             String   @id @default(uuid()) @db.Uuid
-  supplierId     String   @map("supplier_id") @db.Uuid
-  nameEn         String   @map("name_en") @db.VarChar(200)
-  nameFr         String   @map("name_fr") @db.VarChar(200)
-  productTypeEn  String?  @map("product_type_en") @db.VarChar(100)
-  productTypeFr  String?  @map("product_type_fr") @db.VarChar(100)
-  descriptionEn  String?  @map("description_en") @db.Text
-  descriptionFr  String?  @map("description_fr") @db.Text
-  supplierSku    String   @map("supplier_sku") @db.VarChar(100)
+  id                String   @id @default(uuid()) @db.Uuid
+  supplierId        String   @map("supplier_id") @db.Uuid
+  nameEn            String   @map("name_en") @db.VarChar(200)
+  nameFr            String   @map("name_fr") @db.VarChar(200)
+  productTypeEn     String?  @map("product_type_en") @db.VarChar(100)
+  productTypeFr     String?  @map("product_type_fr") @db.VarChar(100)
+  descriptionEn     String?  @map("description_en") @db.Text
+  descriptionFr     String?  @map("description_fr") @db.Text
+  supplierSku       String?  @map("supplier_sku") @db.VarChar(100)
   /// Lowercased SKU; enforces per-supplier case-insensitive uniqueness (FR-PRD-03).
-  skuKey         String   @map("sku_key") @db.VarChar(100)
-  minQuantity    Int?     @map("min_quantity")
-  cost           Decimal? @db.Decimal(12, 2)
-  currency       String?  @db.Char(3)
-  attributeSetId String?  @map("attribute_set_id") @db.Uuid
-  sourceCatalogId String?  @map("source_catalog_id") @db.Uuid
-  sourcePageNumbers Int[]  @default([]) @map("source_page_numbers")
-  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt      DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  skuKey            String?  @map("sku_key") @db.VarChar(100)
+  productCode       String?  @unique @map("product_code") @db.VarChar(64)
+  minQuantity       Int?     @map("min_quantity")
+  cost              Decimal? @db.Decimal(12, 2)
+  currency          String?  @db.Char(3)
+  attributeSetId    String?  @map("attribute_set_id") @db.Uuid
+  sourceCatalogId   String?  @map("source_catalog_id") @db.Uuid
+  sourcePageNumbers Int[]    @default([]) @map("source_page_numbers")
+  createdAt         DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  supplier     Supplier                @relation(fields: [supplierId], references: [id], onDelete: Restrict)
-  attributeSet AttributeSet?           @relation(fields: [attributeSetId], references: [id], onDelete: Restrict)
-  sourceCatalog Catalog?                @relation(fields: [sourceCatalogId], references: [id], onDelete: SetNull)
-  values       ProductAttributeValue[]
-  tags         ProductTag[]
-  image        ProductImage?
+  supplier               Supplier                @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  attributeSet           AttributeSet?           @relation(fields: [attributeSetId], references: [id], onDelete: Restrict)
+  sourceCatalog          Catalog?                @relation(fields: [sourceCatalogId], references: [id], onDelete: SetNull)
+  values                 ProductAttributeValue[]
+  tags                   ProductTag[]
+  images                 ProductImage[]
+  codeReservation        ProductCodeReservation?
+  brandedCatalogProducts BrandedCatalogProduct[]
 
-  @@unique([supplierId, skuKey])
+  @@index([supplierId, skuKey])
   @@index([supplierId])
   @@index([sourceCatalogId])
   @@index([nameEn])
@@ -235,17 +252,137 @@ model Product {
 }
 
 model ProductImage {
-  productId  String  @id @map("product_id") @db.Uuid
-  storageKey String  @unique @map("storage_key") @db.VarChar(255)
-  mimeType   String  @map("mime_type") @db.VarChar(100)
-  sizeBytes  Int     @map("size_bytes")
-  product    Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  id               String   @id @default(uuid()) @db.Uuid
+  productId        String   @map("product_id") @db.Uuid
+  storageKey       String   @unique @map("storage_key") @db.VarChar(255)
+  mimeType         String   @map("mime_type") @db.VarChar(100)
+  sizeBytes        BigInt   @map("size_bytes")
+  sourceCatalogId  String?  @map("source_catalog_id") @db.Uuid
+  sourcePageNumber Int?     @map("source_page_number")
+  sourceImageIndex Int?     @map("source_image_index")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
 
+  product       Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sourceCatalog Catalog? @relation(fields: [sourceCatalogId], references: [id], onDelete: SetNull)
+
+  @@unique([productId, sourceCatalogId, sourcePageNumber, sourceImageIndex])
+  @@index([productId, createdAt, id])
   @@map("product_images")
 }
 
+model ProductCodeReservation {
+  code           String   @id @db.VarChar(64)
+  supplierPrefix String   @map("supplier_prefix") @db.VarChar(32)
+  productId      String?  @unique @map("product_id") @db.Uuid
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  product Product? @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@map("product_code_reservations")
+}
+
+model BrandProfile {
+  id                     Int      @id
+  companyName            String   @map("company_name") @db.VarChar(200)
+  legalName              String?  @map("legal_name") @db.VarChar(200)
+  logoStorageKey         String?  @map("logo_storage_key") @db.VarChar(255)
+  logoMimeType           String?  @map("logo_mime_type") @db.VarChar(100)
+  logoSizeBytes          Int?     @map("logo_size_bytes")
+  email                  String?  @db.VarChar(254)
+  phone                  String?  @db.VarChar(50)
+  website                String?  @db.VarChar(500)
+  street                 String?  @db.VarChar(200)
+  city                   String?  @db.VarChar(100)
+  stateRegion            String?  @map("state_region") @db.VarChar(100)
+  postalCode             String?  @map("postal_code") @db.VarChar(20)
+  country                String?  @db.VarChar(100)
+  brandColors            Json     @map("brand_colors")
+  brandFont              String?  @map("brand_font") @db.VarChar(100)
+  taxIdentifier          String?  @map("tax_identifier") @db.VarChar(100)
+  businessRegistrationId String?  @map("business_registration_id") @db.VarChar(100)
+  showRegistrationIds    Boolean  @default(false) @map("show_registration_ids")
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@map("brand_profiles")
+}
+
+model BrandedCatalog {
+  id                           String               @id @default(uuid()) @db.Uuid
+  supplierId                   String?              @map("supplier_id") @db.Uuid
+  sourceCatalogId              String               @map("source_catalog_id") @db.Uuid
+  version                      Int
+  status                       BrandedCatalogStatus @default(queued)
+  stage                        String               @default("queued") @db.VarChar(50)
+  progress                     Int                  @default(0)
+  pdfStorageKey                String?              @map("pdf_storage_key") @db.VarChar(255)
+  productsCsvStorageKey        String?              @map("products_csv_storage_key") @db.VarChar(255)
+  productsCsvWithSkuStorageKey String?              @map("products_csv_with_sku_storage_key") @db.VarChar(255)
+  reportStorageKey             String?              @map("report_storage_key") @db.VarChar(255)
+  brandProfileSnapshot         Json                 @map("brand_profile_snapshot")
+  brandSnapshotLogoKey         String?              @map("brand_snapshot_logo_key") @db.VarChar(255)
+  estimatedCost                Decimal?             @map("estimated_cost") @db.Decimal(12, 4)
+  costCap                      Decimal?             @map("cost_cap") @db.Decimal(12, 4)
+  actualCost                   Decimal?             @map("actual_cost") @db.Decimal(14, 8)
+  processingError              String?              @map("processing_error") @db.Text
+  cancelRequestedAt            DateTime?            @map("cancel_requested_at") @db.Timestamptz(6)
+  createdById                  String?              @map("created_by_id") @db.Uuid
+  createdAt                    DateTime             @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                    DateTime             @updatedAt @map("updated_at") @db.Timestamptz(6)
+  startedAt                    DateTime?            @map("started_at") @db.Timestamptz(6)
+  completedAt                  DateTime?            @map("completed_at") @db.Timestamptz(6)
+
+  supplier      Supplier?               @relation(fields: [supplierId], references: [id], onDelete: Restrict)
+  sourceCatalog Catalog                 @relation(fields: [sourceCatalogId], references: [id], onDelete: Restrict)
+  createdBy     User?                   @relation("BrandedCatalogCreatedBy", fields: [createdById], references: [id], onDelete: SetNull)
+  pages         BrandedCatalogPage[]
+  products      BrandedCatalogProduct[]
+
+  @@unique([sourceCatalogId, version])
+  @@index([supplierId, createdAt])
+  @@index([status, createdAt])
+  @@map("branded_catalogs")
+}
+
+model BrandedCatalogPage {
+  id               String   @id @default(uuid()) @db.Uuid
+  brandedCatalogId String   @map("branded_catalog_id") @db.Uuid
+  pageNumber       Int      @map("page_number")
+  status           String   @default("queued") @db.VarChar(30)
+  result           Json?
+  processingError  String?  @map("processing_error") @db.Text
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  brandedCatalog BrandedCatalog @relation(fields: [brandedCatalogId], references: [id], onDelete: Cascade)
+
+  @@unique([brandedCatalogId, pageNumber])
+  @@index([brandedCatalogId, status])
+  @@map("branded_catalog_pages")
+}
+
+model BrandedCatalogProduct {
+  id                   String   @id @default(uuid()) @db.Uuid
+  brandedCatalogId     String   @map("branded_catalog_id") @db.Uuid
+  candidateHash        String   @map("candidate_hash") @db.VarChar(64)
+  productId            String?  @map("product_id") @db.Uuid
+  productCode          String   @map("product_code") @db.VarChar(64)
+  sourcePageNumbers    Int[]    @map("source_page_numbers")
+  generatedPageNumbers Int[]    @default([]) @map("generated_page_numbers")
+  sourceLanguage       String?  @map("source_language") @db.VarChar(20)
+  sourceText           Json     @map("source_text")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  brandedCatalog BrandedCatalog @relation(fields: [brandedCatalogId], references: [id], onDelete: Cascade)
+  product        Product?       @relation(fields: [productId], references: [id], onDelete: SetNull)
+
+  @@unique([brandedCatalogId, candidateHash])
+  @@unique([brandedCatalogId, productCode])
+  @@index([brandedCatalogId, productId])
+  @@map("branded_catalog_products")
+}
+
 model StoredFileCleanup {
-  storageKey String   @id @map("storage_key") @db.VarChar(255)
+  storageKey  String   @id @map("storage_key") @db.VarChar(255)
   availableAt DateTime @map("available_at") @db.Timestamptz(6)
 
   @@index([availableAt])
@@ -271,17 +408,17 @@ model ProductAttributeValue {
 }
 
 model Tag {
-  id        String   @id @default(uuid()) @db.Uuid
-  nameEn    String   @map("name_en") @db.VarChar(100)
-  nameFr    String   @map("name_fr") @db.VarChar(100)
-  nameKey   String   @map("name_key") @db.VarChar(100)
-  parentId  String?  @map("parent_id") @db.Uuid
-  isArchived Boolean @default(false) @map("is_archived")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id         String   @id @default(uuid()) @db.Uuid
+  nameEn     String   @map("name_en") @db.VarChar(100)
+  nameFr     String   @map("name_fr") @db.VarChar(100)
+  nameKey    String   @map("name_key") @db.VarChar(100)
+  parentId   String?  @map("parent_id") @db.Uuid
+  isArchived Boolean  @default(false) @map("is_archived")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  parent    Tag?     @relation("TagHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
-  children  Tag[]    @relation("TagHierarchy")
+  parent    Tag?          @relation("TagHierarchy", fields: [parentId], references: [id], onDelete: Restrict)
+  children  Tag[]         @relation("TagHierarchy")
   products  ProductTag[]
   catalogs  CatalogTag[]
   suppliers SupplierTag[]
@@ -349,29 +486,31 @@ model SupplierAsset {
 
 /// A supplier price/product catalog stored as a PDF file (FR-CLG).
 model Catalog {
-  id               String   @id @default(uuid()) @db.Uuid
-  supplierId       String?  @map("supplier_id") @db.Uuid
-  name             String   @db.VarChar(200)
+  id                   String                @id @default(uuid()) @db.Uuid
+  supplierId           String?               @map("supplier_id") @db.Uuid
+  name                 String                @db.VarChar(200)
   /// Optional since FR-CLG-01 was relaxed at the user's request (2026-11-08).
-  version          String?  @db.VarChar(50)
-  originalFileName String   @map("original_file_name") @db.VarChar(255)
-  storageKey       String   @unique @map("storage_key") @db.VarChar(255)
-  mimeType         String   @map("mime_type") @db.VarChar(100)
+  version              String?               @db.VarChar(50)
+  originalFileName     String                @map("original_file_name") @db.VarChar(255)
+  storageKey           String                @unique @map("storage_key") @db.VarChar(255)
+  mimeType             String                @map("mime_type") @db.VarChar(100)
   /// File size in bytes; read-only after upload.
-  sizeBytes        BigInt   @map("size_bytes")
-  uploadedById     String?  @map("uploaded_by_id") @db.Uuid
-  uploadIdempotencyKey String? @map("upload_idempotency_key") @db.VarChar(128)
-  uploadRequestHash String? @map("upload_request_hash") @db.Char(64)
-  contentHash      String?  @map("content_hash") @db.Char(64)
-  analysisStatus   CatalogAnalysisStatus @default(not_processed) @map("analysis_status")
-  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  sizeBytes            BigInt                @map("size_bytes")
+  uploadedById         String?               @map("uploaded_by_id") @db.Uuid
+  uploadIdempotencyKey String?               @map("upload_idempotency_key") @db.VarChar(128)
+  uploadRequestHash    String?               @map("upload_request_hash") @db.Char(64)
+  contentHash          String?               @map("content_hash") @db.Char(64)
+  analysisStatus       CatalogAnalysisStatus @default(not_processed) @map("analysis_status")
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  supplier   Supplier? @relation(fields: [supplierId], references: [id], onDelete: SetNull)
-  uploadedBy User?    @relation("CatalogUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
-  extractionJobs CatalogExtractionJob[]
-  tags        CatalogTag[]
+  supplier        Supplier?              @relation(fields: [supplierId], references: [id], onDelete: SetNull)
+  uploadedBy      User?                  @relation("CatalogUploadedBy", fields: [uploadedById], references: [id], onDelete: SetNull)
+  extractionJobs  CatalogExtractionJob[]
+  tags            CatalogTag[]
   sourcedProducts Product[]
+  productImages   ProductImage[]
+  brandedCatalogs BrandedCatalog[]
 
   @@unique([uploadedById, uploadIdempotencyKey])
   @@index([supplierId])
@@ -401,9 +540,9 @@ model CatalogExtractionJob {
   createdAt          DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt          DateTime              @updatedAt @map("updated_at") @db.Timestamptz(6)
 
-  catalog Catalog @relation(fields: [catalogId], references: [id], onDelete: Cascade)
-  images  CatalogImageCandidate[]
-  batchChunk CatalogBatchChunk? @relation(fields: [batchChunkId], references: [id], onDelete: SetNull)
+  catalog    Catalog                 @relation(fields: [catalogId], references: [id], onDelete: Cascade)
+  images     CatalogImageCandidate[]
+  batchChunk CatalogBatchChunk?      @relation(fields: [batchChunkId], references: [id], onDelete: SetNull)
 
   @@index([catalogId, createdAt])
   @@index([status, createdAt])
@@ -470,11 +609,11 @@ model CatalogImageCandidate {
 }
 
 model PinnedItem {
-  id        String         @id @default(uuid()) @db.Uuid
-  userId    String         @map("user_id") @db.Uuid
-  itemType  PinnedItemType @map("item_type")
-  itemId    String         @map("item_id") @db.Uuid
-  pinnedAt  DateTime       @default(now()) @map("pinned_at") @db.Timestamptz(6)
+  id       String         @id @default(uuid()) @db.Uuid
+  userId   String         @map("user_id") @db.Uuid
+  itemType PinnedItemType @map("item_type")
+  itemId   String         @map("item_id") @db.Uuid
+  pinnedAt DateTime       @default(now()) @map("pinned_at") @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -484,15 +623,15 @@ model PinnedItem {
 }
 
 model SharedItem {
-  id        String         @id @default(uuid()) @db.Uuid
-  senderId  String         @map("sender_id") @db.Uuid
-  recipientId String       @map("recipient_id") @db.Uuid
-  itemType  PinnedItemType @map("item_type")
-  itemId    String         @map("item_id") @db.Uuid
-  note      String?        @db.VarChar(500)
-  hiddenByRecipient Boolean @default(false) @map("hidden_by_recipient")
-  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
+  id                String         @id @default(uuid()) @db.Uuid
+  senderId          String         @map("sender_id") @db.Uuid
+  recipientId       String         @map("recipient_id") @db.Uuid
+  itemType          PinnedItemType @map("item_type")
+  itemId            String         @map("item_id") @db.Uuid
+  note              String?        @db.VarChar(500)
+  hiddenByRecipient Boolean        @default(false) @map("hidden_by_recipient")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt         DateTime       @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   sender    User @relation("SharedItemSender", fields: [senderId], references: [id], onDelete: Cascade)
   recipient User @relation("SharedItemRecipient", fields: [recipientId], references: [id], onDelete: Cascade)

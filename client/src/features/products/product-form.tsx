@@ -1,6 +1,6 @@
 ﻿import { useTranslation } from "react-i18next";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useId, useMemo, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -17,30 +17,20 @@ import {
   FieldError,
   FieldGroup,
   FieldLabel,
-  FieldLegend,
-  FieldSet,
 } from "@/components/ui/field";
 import { Textarea } from "@/components/ui/textarea";
 import { ErrorAlert } from "../../components/error-alert";
 import { ApiError, apiRequest, errorMessage } from "../../api/client";
 import { localize } from "../../api/translations";
-import type {
-  AttributeField,
-  AttributeValue,
-  CatalogProductCandidate,
-  ProductDetail,
-} from "../../api/types";
+import type { CatalogProductCandidate, ProductDetail } from "../../api/types";
 import { FormField } from "../../components/form-field";
 import { SelectField } from "../../components/select-field";
-import { type CategoryChip } from "../suppliers/category-chips";
-import { AttributeInput } from "./attribute-input";
 import { useProductFormData } from "./use-product-form-data";
 
 interface ProductFormProps {
   /** When set, the form edits this product; otherwise it creates one. */
   product?: ProductDetail;
   defaultSupplierId?: string;
-  defaultAttributeSetId?: string;
   initialProduct?: Pick<CatalogProductCandidate, "name" | "sku" | "description" | "attributes" | "categories" | "productType">;
   sourceCatalog?: { catalogId: string; pageNumbers: number[] };
   embedded?: boolean;
@@ -103,26 +93,10 @@ function ProductFormSection({ number, title, description, children }: ProductFor
   </section>;
 }
 
-function initialValues(product: ProductDetail | undefined): Record<string, AttributeValue> {
-  const values: Record<string, AttributeValue> = {};
-  for (const item of product?.attributeValues ?? []) {
-    if (!item.isArchived) values[item.fieldId] = item.value;
-  }
-  return values;
-}
-
-function toSubmitValue(field: AttributeField, value: AttributeValue): AttributeValue {
-  if (field.dataType === "boolean") return value === true;
-  if (value === null || value === undefined) return null;
-  const text = String(value).trim();
-  return text === "" ? null : text;
-}
-
-/** Create or edit a product, including its attribute set values (FR-PRD-01..07). */
+/** Create or edit a product without changing hidden attributes or categories. */
 export function ProductForm({
   product,
   defaultSupplierId,
-  defaultAttributeSetId,
   initialProduct,
   sourceCatalog,
   embedded = false,
@@ -143,40 +117,9 @@ export function ProductForm({
   const [minQuantity, setMinQuantity] = useState(product ? product.minQuantity?.toString() ?? "" : "1");
   const [cost, setCost] = useState(product?.cost ?? "");
   const [currency, setCurrency] = useState<string | null>(product?.currency ?? null);
-  const [attributeSetId] = useState<string | null>(
-    product?.attributeSet?.id ?? defaultAttributeSetId ?? null,
-  );
-  const [values, setValues] = useState<Record<string, AttributeValue>>(() => initialValues(product));
-  const [directValues, setDirectValues] = useState<Record<string, AttributeValue>>(() => initialValues(product));
-  const [categories] = useState<CategoryChip[]>([]);
-  const candidateValuesApplied = useRef(
-    !initialProduct || !defaultAttributeSetId || initialProduct.attributes.length === 0,
-  );
-
-  const { currencies, defaultCurrency, suppliers, fields, allFields, fieldsReady, error: dataError } =
-    useProductFormData(attributeSetId);
-  const independentAttributes = useQuery({
-    queryKey: ["independent-attributes"],
-    queryFn: async () => (await apiRequest<{ items: AttributeField[] }>("GET", "/attributes")).items,
-  });
+  const { currencies, defaultCurrency, suppliers, error: dataError } = useProductFormData();
   const [error, setError] = useState<ApiError | null>(null);
   const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (candidateValuesApplied.current || fields.length === 0 || !initialProduct) return;
-    const normalize = (value: string) => value.trim().toLocaleLowerCase();
-    const candidateAttributes = new Map(
-      initialProduct.attributes.map((attribute) => [normalize(attribute.name), attribute.value]),
-    );
-    const extractedValues: Record<string, AttributeValue> = {};
-    for (const field of fields) {
-      const value = candidateAttributes.get(normalize(field.name.en)) ??
-        candidateAttributes.get(normalize(field.name.fr));
-      if (value !== undefined) extractedValues[field.id] = value;
-    }
-    setValues((current) => ({ ...extractedValues, ...current }));
-    candidateValuesApplied.current = true;
-  }, [fields, initialProduct]);
 
   const supplierOptions = useMemo(() => {
     const options = suppliers.map((s) => ({ value: s.id, label: s.name }));
@@ -193,20 +136,11 @@ export function ProductForm({
     if (!nameFrEdited) setNameFr(value);
   }
 
-  function valueForSetField(field: AttributeField): AttributeValue {
-    if (Object.hasOwn(values, field.id)) return values[field.id] ?? null;
-    return field.shared ? directValues[field.id] ?? null : null;
-  }
-
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
     if (!supplierId) {
       setError(new ApiError(400, "VALIDATION_ERROR", t("errors.validation"), [{ field: "supplierId", message: t("products.chooseSupplier") }]));
-      return;
-    }
-    if (categories.some((category) => !category.id && category.parentId === undefined)) {
-      setError(new ApiError(400, "VALIDATION_ERROR", t("categories.resolveRequired")));
       return;
     }
     const body = {
@@ -222,16 +156,7 @@ export function ProductForm({
       minQuantity: minQuantity.trim() === "" ? null : Number(minQuantity),
       cost: product ? cost.trim() || null : cost.trim(),
       currency: product ? currency : currency ?? defaultCurrency,
-      tags: categories.flatMap((category) => category.id ? [category.id] : []),
       ...(sourceCatalog ? { catalogSource: sourceCatalog } : {}),
-      attributeSetId,
-      attributeValues: fields.map((field) => ({ fieldId: field.id, value: toSubmitValue(field, valueForSetField(field)) })),
-      ...(independentAttributes.data ? {
-        directAttributeValues: independentAttributes.data.filter((attribute) => !allFields.some((field) => field.id === attribute.id) && directValues[attribute.id] !== undefined && directValues[attribute.id] !== null).map((attribute) => ({
-          fieldId: attribute.id,
-          value: toSubmitValue(attribute, directValues[attribute.id] ?? null),
-        })),
-      } : {}),
     };
     setSubmitting(true);
     try {
@@ -270,8 +195,6 @@ export function ProductForm({
               {displayedError && (displayedError.details.length === 0 || unmatchedErrors.length > 0) ? (
                 <ErrorAlert message={displayedError.message} />
               ) : null}
-              <ErrorAlert message={error?.fieldError("attributeValues")} />
-              <ErrorAlert message={independentAttributes.error ? errorMessage(independentAttributes.error) : null} />
 
               <ProductFormSection number={1} title={t("products.detailsSubtitle")} description={t("products.detailsSectionDescription")}>
                 <FormField
@@ -350,24 +273,6 @@ export function ProductForm({
                   />
                 </div>
               </ProductFormSection>
-              <ProductFormSection number={3} title={t("products.specificationsTitle")} description={t("products.specificationsDescription")}>
-                {independentAttributes.data && independentAttributes.data.length > 0 ? (
-                  <FieldSet>
-                    <FieldLegend>{t("attributes.title")}</FieldLegend>
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-                      {independentAttributes.data.filter((attribute) => !allFields.some((field) => field.id === attribute.id)).map((attribute) => (
-                        <AttributeInput
-                          key={attribute.id}
-                          field={attribute}
-                          value={directValues[attribute.id] ?? null}
-                          onChange={(value) => setDirectValues((current) => ({ ...current, [attribute.id]: value }))}
-                          error={error?.fieldError(`attributeValues.${attribute.id}`)}
-                        />
-                      ))}
-                    </div>
-                  </FieldSet>
-                ) : null}
-              </ProductFormSection>
               </FieldGroup>
             </div>
       {embedded ? (
@@ -376,7 +281,7 @@ export function ProductForm({
           <Button type="button" variant="outline" onClick={onClose}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" disabled={submitting || !fieldsReady || independentAttributes.isLoading || Boolean(independentAttributes.error)}>
+          <Button type="submit" disabled={submitting}>
             {submitting ? t("common.saving") : product ? t("products.saveProduct") : t("products.createProduct")}
           </Button>
         </div>
@@ -388,7 +293,7 @@ export function ProductForm({
                   {t("common.cancel")}
                 </Button>
               </DialogClose>
-              <Button type="submit" disabled={submitting || !fieldsReady || independentAttributes.isLoading || Boolean(independentAttributes.error)}>
+              <Button type="submit" disabled={submitting}>
                 {submitting ? t("common.saving") : product ? t("products.saveProduct") : t("products.createProduct")}
               </Button>
         </DialogFooter>
