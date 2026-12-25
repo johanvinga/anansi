@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { catalogNeighbors, prepareCatalogNeighbors } from "./catalog-neighbors.ts";
+import { catalogSortFromParams, nextCatalogSort } from "./catalog-sort.ts";
 
 const item = (id) => ({ id, name: id });
 const page = (number, ids, total = 6) => ({
@@ -8,11 +9,22 @@ const page = (number, ids, total = 6) => ({
 });
 
 test("neighbors retain filters and cross a page boundary", () => {
-  const result = catalogNeighbors(page(2, ["c", "d"]), page(1, ["a", "b"]), page(3, ["e", "f"]), "d", "?q=hinge&status=queued&page=2");
+  const result = catalogNeighbors(page(2, ["c", "d"]), page(1, ["a", "b"]), page(3, ["e", "f"]), "d", "?q=hinge&status=queued&sortBy=name&sortOrder=asc&page=2");
   assert.deepEqual(result.position, { current: 4, total: 6 });
   assert.equal(result.previous.catalog.id, "c");
   assert.equal(result.next.catalog.id, "e");
-  assert.equal(result.next.search, "?q=hinge&status=queued&page=3");
+  assert.equal(result.next.search, "?q=hinge&status=queued&sortBy=name&sortOrder=asc&page=3");
+});
+
+test("catalog sort reads URL parameters and toggles each column", () => {
+  const defaults = catalogSortFromParams("", "");
+  assert.deepEqual(defaults, { sortBy: "createdAt", sortOrder: "desc" });
+  assert.deepEqual(catalogSortFromParams("invalid", "asc"), defaults);
+  assert.deepEqual(catalogSortFromParams("supplier", "invalid"), { sortBy: "supplier", sortOrder: "asc" });
+  const byName = nextCatalogSort(defaults, "name");
+  assert.deepEqual(byName, { sortBy: "name", sortOrder: "asc" });
+  assert.deepEqual(nextCatalogSort(byName, "name"), { sortBy: "name", sortOrder: "desc" });
+  assert.deepEqual(nextCatalogSort(byName, "createdAt"), defaults);
 });
 
 test("previous navigation returns to the preceding page", () => {

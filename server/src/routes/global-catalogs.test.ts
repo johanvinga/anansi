@@ -136,6 +136,90 @@ describe("global catalogs list", () => {
     expect(new Date(items[0]?.createdAt ?? 0).getTime()).toBe(new Date(lastAdded.createdAt).getTime());
   });
 
+  it("sorts the full filtered result before pagination, keeping pinned catalogs first", async () => {
+    const reader = await db.user.findUniqueOrThrow({ where: { email: READER.email } });
+    const alpha = await makeSupplier("Alpha");
+    const beta = await makeSupplier("Beta");
+    const rows = await Promise.all([
+      { name: "Zulu", supplierId: alpha.id, createdAt: new Date("2026-01-01T00:00:00Z") },
+      { name: "Alpha", supplierId: beta.id, createdAt: new Date("2026-01-02T00:00:00Z") },
+      { name: "Middle", supplierId: alpha.id, createdAt: new Date("2026-01-03T00:00:00Z") },
+      { name: "Unassigned", supplierId: null, createdAt: new Date("2026-01-04T00:00:00Z") },
+    ].map((item) => db.catalog.create({
+      data: { ...item, originalFileName: "catalog.pdf", storageKey: `${randomUUID()}.pdf`, mimeType: "application/pdf", sizeBytes: 10 },
+    })));
+    await db.pinnedItem.create({
+      data: { userId: reader.id, itemType: "catalog", itemId: rows[0]!.id },
+    });
+
+    const cases = [
+      ["name", "asc", ["Zulu", "Alpha", "Middle", "Unassigned"]],
+      ["name", "desc", ["Zulu", "Unassigned", "Middle", "Alpha"]],
+      ["supplier", "asc", ["Zulu", "Middle", "Alpha", "Unassigned"]],
+      ["supplier", "desc", ["Zulu", "Unassigned", "Alpha", "Middle"]],
+      ["createdAt", "asc", ["Zulu", "Alpha", "Middle", "Unassigned"]],
+      ["createdAt", "desc", ["Zulu", "Unassigned", "Middle", "Alpha"]],
+    ] as const;
+    for (const [sortBy, sortOrder, expected] of cases) {
+      const query = `?sortBy=${sortBy}&sortOrder=${sortOrder}&pageSize=2`;
+      const first = await listCatalogs(`${query}&page=1`);
+      const second = await listCatalogs(`${query}&page=2`);
+      expect(first.total).toBe(4);
+      expect([...first.items, ...second.items].map((item) => item.name)).toEqual(expected);
+    }
+
+    const filtered = await listCatalogs("?q=middle&sortBy=name&sortOrder=asc");
+    expect(filtered.items.map((item) => item.name)).toEqual(["Middle"]);
+  });
+
+  it("resolves anchors in every sort order, including ties and unassigned suppliers", async () => {
+    const reader = await db.user.findUniqueOrThrow({ where: { email: READER.email } });
+    const alpha = await makeSupplier("Alpha");
+    const beta = await makeSupplier("Beta");
+    const catalogs = await Promise.all([
+      { name: "Same", supplierId: alpha.id },
+      { name: "Same", supplierId: alpha.id },
+      { name: "Other", supplierId: beta.id },
+      { name: "Unassigned A", supplierId: null },
+      { name: "Unassigned B", supplierId: null },
+    ].map((item) => db.catalog.create({
+      data: {
+        ...item,
+        originalFileName: "catalog.pdf",
+        storageKey: `${randomUUID()}.pdf`,
+        mimeType: "application/pdf",
+        sizeBytes: 10,
+        createdAt: new Date("2026-01-01T00:00:00Z"),
+      },
+    })));
+    await db.pinnedItem.create({
+      data: { userId: reader.id, itemType: "catalog", itemId: catalogs[2]!.id },
+    });
+
+    for (const sortBy of ["name", "supplier", "createdAt"]) {
+      for (const sortOrder of ["asc", "desc"]) {
+        const query = `sortBy=${sortBy}&sortOrder=${sortOrder}`;
+        const all = await listCatalogs(`?pageSize=100&${query}`);
+        for (const [index, catalog] of all.items.entries()) {
+          const response = await request(app.server)
+            .get(`/api/v1/catalogs?page=1&pageSize=2&anchorId=${catalog.id}&${query}`)
+            .set("Cookie", readerCookie);
+          expect(response.status).toBe(200);
+          expect(response.body.page).toBe(Math.floor(index / 2) + 1);
+          expect((response.body.items as CatalogItem[]).map((item) => item.id)).toContain(catalog.id);
+        }
+      }
+    }
+  });
+
+  it("rejects invalid catalog sort parameters", async () => {
+    for (const query of ["sortBy=unknown", "sortOrder=unknown"]) {
+      const response = await request(app.server).get(`/api/v1/catalogs?${query}`).set("Cookie", readerCookie);
+      expect(response.status).toBe(400);
+      expect(response.body.error.code).toBe("VALIDATION_ERROR");
+    }
+  });
+
   it("searches by catalog name, version, and supplier name via q", async () => {
     const acme = await makeSupplier("Acme");
     const bolt = await makeSupplier("Bolt");

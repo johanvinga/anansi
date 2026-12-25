@@ -605,6 +605,7 @@
     "catalogDetails": "Catalog details",
     "viewCatalog": "View {{name}}",
     "catalogName": "Catalog name",
+    "sortBy": "Sort by {{column}}",
     "catalogNameOptional": "Catalog name (optional)",
     "pdfFile": "PDF file",
     "uploadedAt": "Uploaded at",
