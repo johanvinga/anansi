@@ -78,6 +78,8 @@ export interface ListCatalogsFilters {
   status?: CatalogAnalysisStatus | undefined;
   pinned?: boolean | undefined;
   anchorId?: string | undefined;
+  sortBy: "name" | "supplier" | "createdAt";
+  sortOrder: "asc" | "desc";
   page: number;
   pageSize: number;
 }
@@ -175,7 +177,7 @@ async function enqueueExtraction(
 /**
  * Lists catalogs across all suppliers (the catalogs page). Search matches catalog name,
  * version, supplier name, or catalog tag name; tagIds matches catalog or effective supplier tags.
- * Pinned catalogs come first (most recently pinned first), then newest first, the last-added order the page defaults to.
+ * Pinned catalogs come first (most recently pinned first), followed by the selected order.
  */
 export async function listAllCatalogs(
   db: Database,
@@ -212,6 +214,11 @@ export async function listAllCatalogs(
     }] : undefined,
   };
 
+  const { sortBy, sortOrder } = filters;
+  const orderBy: Prisma.CatalogOrderByWithRelationInput[] = [
+    sortBy === "supplier" ? { supplier: { name: sortOrder } } : { [sortBy]: sortOrder },
+    { id: "asc" },
+  ];
   const source: PinnedFirstSource<CatalogSummaryRow> = {
     matchingIds: async (ids) =>
       (await db.catalog.findMany({ where: { AND: [where, { id: { in: ids } }] }, select: { id: true } })).map((row) => row.id),
@@ -219,7 +226,7 @@ export async function listAllCatalogs(
       db.catalog.findMany({
         where: { AND: [where, { id }] },
         include: summaryInclude,
-        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        orderBy,
         ...window,
       }),
   };
@@ -227,7 +234,7 @@ export async function listAllCatalogs(
   if (filters.anchorId) {
     const anchor = await db.catalog.findFirst({
       where: { AND: [where, { id: filters.anchorId }] },
-      select: { id: true, createdAt: true },
+      select: { id: true, name: true, createdAt: true, supplier: { select: { name: true } } },
     });
     if (anchor) {
       const pins = await matchingPinnedOrder(db, request.actor.userId, "catalog", source.matchingIds);
@@ -235,12 +242,40 @@ export async function listAllCatalogs(
       if (filters.pinned) {
         if (pinnedIndex >= 0) page = Math.floor(pinnedIndex / filters.pageSize) + 1;
       } else {
+        const comparison = sortOrder === "asc" ? "lt" : "gt";
+        const idBefore = { id: { lt: anchor.id } };
+        let before: Prisma.CatalogWhereInput;
+        if (sortBy === "supplier") {
+          const supplierName = anchor.supplier?.name;
+          before = supplierName === undefined
+            ? {
+              OR: [
+                ...(sortOrder === "asc" ? [{ supplierId: { not: null } }] : []),
+                { supplierId: null, ...idBefore },
+              ],
+            }
+            : {
+              OR: [
+                ...(sortOrder === "desc" ? [{ supplierId: null }] : []),
+                { supplier: { is: { name: { [comparison]: supplierName } } } },
+                { supplier: { is: { name: supplierName } }, ...idBefore },
+              ],
+            };
+        } else {
+          const value = sortBy === "name" ? anchor.name : anchor.createdAt;
+          before = {
+            OR: [
+              { [sortBy]: { [comparison]: value } },
+              { [sortBy]: value, ...idBefore },
+            ],
+          };
+        }
         const index = pinnedIndex >= 0 ? pinnedIndex : pins.length + await db.catalog.count({
           where: {
             AND: [
               where,
               { id: { notIn: pins } },
-              { OR: [{ createdAt: { gt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] },
+              before,
             ],
           },
         });

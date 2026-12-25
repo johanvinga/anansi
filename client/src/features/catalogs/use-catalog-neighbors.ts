@@ -4,6 +4,7 @@ import { useLocation, useNavigate } from "react-router-dom";
 import type { PagedList } from "../../lib/use-paged-list";
 import { catalogListKey, loadCatalogList } from "./catalog-list";
 import { catalogNeighbors, prepareCatalogNeighbors } from "./catalog-neighbors";
+import { catalogSortFromParams } from "./catalog-sort";
 
 // Start loading the adjacent page this many catalogs before the edge of the current one.
 const PREFETCH_DISTANCE = 3;
@@ -21,9 +22,11 @@ export function useCatalogNeighbors(catalogId: string, list: PagedList, browseId
   const { page, pageSize, search } = list;
   const status = list.getFilter("status");
   const categoryIds = list.getFilters("tag");
+  const pinnedOnly = list.getFilter("pinned") === "true";
+  const sort = catalogSortFromParams(list.getFilter("sortBy"), list.getFilter("sortOrder"));
 
   function filtersFor(targetPage: number) {
-    return { page: targetPage, pageSize, search, status, categoryIds };
+    return { page: targetPage, pageSize, search, status, categoryIds, pinnedOnly, ...sort };
   }
   const queryOptions = (targetPage: number, anchorId?: string) => ({
     queryKey: ["catalog-browse", browseId, ...catalogListKey(filtersFor(targetPage)), anchorId ?? null],

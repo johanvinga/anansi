@@ -1,7 +1,7 @@
 ﻿import { useTranslation } from "react-i18next";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { BookOpen, Download, Eye, History, MoreHorizontal, Pencil, Plus, ScanSearch, Sparkles, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, BookOpen, Download, Eye, History, MoreHorizontal, Pencil, Plus, ScanSearch, Sparkles, Trash2 } from "lucide-react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +30,7 @@ import { PaginationControls } from "../../components/pagination-controls";
 import { SelectField } from "../../components/select-field";
 import { TableEmptyRow } from "../../components/table-empty-row";
 import { catalogListKey, loadCatalogList } from "./catalog-list";
+import { catalogSortFromParams, nextCatalogSort, type CatalogSort, type CatalogSortBy } from "./catalog-sort";
 import { UploadCatalogDialog } from "./upload-catalog-dialog";
 import { CatalogExtractionDialog } from "./catalog-extraction-dialog";
 import { CatalogEditDialog } from "./catalog-edit-dialog";
@@ -45,6 +46,27 @@ const ANALYSIS_STATUSES: CatalogAnalysisStatus[] = ["not_processed", "queued", "
 
 /** The batch option is only offered from this selection size (design decision Q4). */
 const BATCH_MIN_SELECTION = 5;
+
+interface SortableCatalogHeadProps {
+  label: string;
+  sortBy: CatalogSortBy;
+  sort: CatalogSort;
+  className: string;
+  onSort: (sortBy: CatalogSortBy) => void;
+}
+
+function SortableCatalogHead({ label, sortBy, sort, className, onSort }: SortableCatalogHeadProps) {
+  const { t } = useTranslation();
+  const active = sort.sortBy === sortBy;
+  const Icon = active ? (sort.sortOrder === "asc" ? ArrowUp : ArrowDown) : ArrowUpDown;
+  return (
+    <TableHead className={className} aria-sort={active ? (sort.sortOrder === "asc" ? "ascending" : "descending") : undefined}>
+      <Button type="button" variant="ghost" size="sm" className="-ml-2 h-8 gap-1 px-2 text-xs font-medium" onClick={() => onSort(sortBy)} aria-label={t("catalogs.sortBy", { column: label })}>
+        {label}<Icon aria-hidden="true" />
+      </Button>
+    </TableHead>
+  );
+}
 
 interface CatalogActionsProps {
   catalog: CatalogWithSupplier;
@@ -146,7 +168,7 @@ function CatalogActions({
 }
 
 /** Global catalogs list: every supplier's catalogs in one table, searchable by name/version/
- * supplier, filterable by catalog or supplier categories, newest first (FR-CLG-04 global view). */
+ * supplier, filterable by catalog or supplier categories, and sortable (FR-CLG-22). */
 export function CatalogsPage() {
   const { t } = useTranslation();
   const { user } = useAuth();
@@ -157,6 +179,7 @@ export function CatalogsPage() {
   const categoryIds = list.getFilters("tag");
   const status = list.getFilter("status");
   const pinnedOnly = list.getFilter("pinned") === "true";
+  const sort = catalogSortFromParams(list.getFilter("sortBy"), list.getFilter("sortOrder"));
   const [uploadOpen, setUploadOpen] = useState(false);
   const [reviewing, setReviewing] = useState<CatalogWithSupplier | null>(null);
   const [editing, setEditing] = useState<CatalogWithSupplier | null>(null);
@@ -173,10 +196,10 @@ export function CatalogsPage() {
   const batchEnabled = analysisEnabled && settingsQuery.data?.catalogBatchEnabled === true;
   const showAnalysisStatus = analysisEnabled || Boolean(status);
   function loadCatalogs(targetPage: number, size: number) {
-    return loadCatalogList({ page: targetPage, pageSize: size, search, status, categoryIds, pinnedOnly });
+    return loadCatalogList({ page: targetPage, pageSize: size, search, status, categoryIds, pinnedOnly, ...sort });
   }
   const catalogsQuery = useQuery({
-    queryKey: catalogListKey({ page, pageSize, search, status, categoryIds, pinnedOnly }),
+    queryKey: catalogListKey({ page, pageSize, search, status, categoryIds, pinnedOnly, ...sort }),
     queryFn: () => loadCatalogs(page, pageSize),
     placeholderData: keepPreviousData,
     // Keep the list fresh while analysis jobs fill in suppliers and tags.
@@ -199,6 +222,10 @@ export function CatalogsPage() {
     },
   });
   const visibleItems = (result?.items ?? []).map((item) => ({ id: item.id, label: item.name }));
+
+  function changeSort(sortBy: CatalogSortBy) {
+    list.setFilterValues({ ...nextCatalogSort(sort, sortBy) });
+  }
 
   async function populate(ids: string[], mode: "immediate" | "batch" = "immediate") {
     setPopulating(true);
@@ -340,11 +367,11 @@ export function CatalogsPage() {
           <TableHeader className="bg-muted/30">
             <TableRow>
               {isAdmin ? <TableHead className="hidden w-10 pl-5 md:table-cell"><BulkSelectPage items={visibleItems} selection={bulk} /></TableHead> : null}
-              <TableHead className={isAdmin ? "py-3 text-xs font-medium text-muted-foreground" : "py-3 pl-5 text-xs font-medium text-muted-foreground"}>{t("catalogs.catalogName")}</TableHead>
-              <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("catalogs.supplier")}</TableHead>
+              <SortableCatalogHead className={isAdmin ? "py-3 text-muted-foreground" : "py-3 pl-5 text-muted-foreground"} label={t("catalogs.catalogName")} sortBy="name" sort={sort} onSort={changeSort} />
+              <SortableCatalogHead className="py-3 text-muted-foreground" label={t("catalogs.supplier")} sortBy="supplier" sort={sort} onSort={changeSort} />
               <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("catalogs.catalogCategories")}</TableHead>
               {showAnalysisStatus ? <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground md:table-cell">{t("catalogs.analysis")}</TableHead> : null}
-              <TableHead className="hidden py-3 text-xs font-medium text-muted-foreground lg:table-cell">{t("directory.dateAdded")}</TableHead>
+              <SortableCatalogHead className="py-3 text-muted-foreground" label={t("directory.dateAdded")} sortBy="createdAt" sort={sort} onSort={changeSort} />
               <TableHead className="py-3 pr-5 text-right text-xs font-medium text-muted-foreground"><span className="sr-only">{t("suppliers.actions")}</span></TableHead>
             </TableRow>
           </TableHeader>
@@ -376,7 +403,7 @@ export function CatalogsPage() {
                     </div>
                   </div>
                 </TableCell>
-                <TableCell className="hidden py-3.5 text-sm md:table-cell">
+                <TableCell className="py-3.5 text-sm">
                   {catalog.supplierId && catalog.supplierName ? (
                     <Tooltip>
                       <TooltipTrigger asChild>
@@ -404,7 +431,7 @@ export function CatalogsPage() {
                     {t(`catalogs.analysisStatus.${catalog.analysisStatus}`)}
                   </Badge>
                 </TableCell> : null}
-                <TableCell className="hidden py-3.5 text-sm text-muted-foreground tabular-nums lg:table-cell">
+                <TableCell className="py-3.5 text-sm text-muted-foreground tabular-nums">
                   {formatDateShort(catalog.createdAt)}
                 </TableCell>
                 <TableCell className="py-3.5 pr-5 text-right">
