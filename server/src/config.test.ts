@@ -43,6 +43,18 @@ describe("loadConfig (SPEC §11)", () => {
     expect(() => loadConfig({ ...required, CATALOG_EXTRACTION_MAX_MB: "0" })).toThrow(/CATALOG_EXTRACTION_MAX_MB/);
   });
 
+  it("defaults the catalog analysis page limit to 500 and enforces its bounds", () => {
+    expect(loadConfig(required).catalogExtractionMaxPages).toBe(500);
+    expect(loadConfig({ ...required, CATALOG_EXTRACTION_MAX_PAGES: "300" }).catalogExtractionMaxPages).toBe(300);
+    expect(() => loadConfig({ ...required, CATALOG_EXTRACTION_MAX_PAGES: "501" })).toThrow(/CATALOG_EXTRACTION_MAX_PAGES/);
+    expect(() => loadConfig({ ...required, CATALOG_EXTRACTION_MAX_PAGES: "0" })).toThrow(/CATALOG_EXTRACTION_MAX_PAGES/);
+  });
+
+  it("defaults supplier OCR to English, French, and both Chinese scripts and allows an override", () => {
+    expect(loadConfig(required).catalogOcrLanguages).toBe("eng+fra+chi_sim+chi_tra");
+    expect(loadConfig({ ...required, CATALOG_OCR_LANGUAGES: "eng+chi_sim" }).catalogOcrLanguages).toBe("eng+chi_sim");
+  });
+
   it("requires SESSION_SECRET", () => {
     expect(() => loadConfig({ DATABASE_URL: required.DATABASE_URL })).toThrow(/SESSION_SECRET/);
   });

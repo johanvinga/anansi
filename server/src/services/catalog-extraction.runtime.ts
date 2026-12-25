@@ -74,7 +74,7 @@ export function createCatalogExtractionRuntime(
   });
   const limiter = createGeminiRequestLimiter(limiterRedis, config.geminiApiKey);
   const limitedFetch = createLimitedGeminiFetch(limiter);
-  const analyzeCatalog = createGeminiCatalogAnalyzer(config.geminiApiKey, config.geminiModel, limitedFetch, log);
+  const analyzeCatalog = createGeminiCatalogAnalyzer(config.geminiApiKey, config.geminiModel, limitedFetch, log, config.catalogOcrLanguages);
   const batchDeps: CatalogBatchDeps | undefined = config.geminiBatchEnabled
     ? {
       db,
@@ -82,6 +82,7 @@ export function createCatalogExtractionRuntime(
       log,
       maxPages: config.catalogExtractionMaxPages,
       maxBytes: Math.floor(config.catalogExtractionMaxMb * 1024 * 1024),
+      ocrLanguages: config.catalogOcrLanguages,
       model: config.geminiModel,
       batchClient: createGeminiBatchClient(config.geminiApiKey, config.geminiModel, limitedFetch),
       queue,

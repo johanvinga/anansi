@@ -243,6 +243,7 @@ describe("gemini batch populate", () => {
       log: silentLog,
       maxPages: 300,
       maxBytes: 50 * 1024 * 1024,
+      ocrLanguages: "eng+fra+chi_sim+chi_tra",
       model: "gemini-3.1-flash-lite",
       batchClient: client,
       queue: fakeQueue(calls),

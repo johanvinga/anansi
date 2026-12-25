@@ -5,6 +5,7 @@ import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import { createWorker } from "tesseract.js";
 import { z } from "zod";
 import type { FastifyBaseLogger } from "fastify";
+import { DEFAULT_CATALOG_OCR_LANGUAGES } from "../config.js";
 import type { Database } from "../db.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { AssetStorage } from "../lib/asset-storage.js";
@@ -434,6 +435,9 @@ const supplierPrompt = `Prompt A - Supplier metadata:
 Inspect every supplied page image, prioritizing the first four and last three physical pages.
 Identify the supplier name and address/contact information from logos, headers, footers, and contact blocks.
 The OCR text accompanying each image is only a hint; verify important fields against the visible page.
+For a Chinese supplier name, use the supplier's visible English name if present. Otherwise translate
+the name into English, transliterating proper names where appropriate. Do not invent an official name.
+Keep the name evidence excerpt verbatim in the source language, even when the value is translated.
 List all distinct company contact methods visibly shown, including all email addresses, phone numbers,
 WhatsApp numbers, WeChat IDs, and other labeled channels. For each, return its type, visible label,
 and value with evidence in contactMethods. Do not infer that a phone number is a WhatsApp number,
@@ -451,6 +455,8 @@ export const UNCATEGORIZED_PARENT_KEY = "general & uncategorized";
 
 const tagsPrompt = `Prompt B - Product tags:
 Inspect the catalog's table of contents, headings, and product pages.
+Understand Simplified and Traditional Chinese as well as other catalog text. Translate Chinese
+product categories into English for "en" and French for "fr"; never use Chinese for these fields.
 Return only distinct, short, singular product-category names explicitly supported by the catalog,
 such as "Massage Chair". Include distinct categories throughout the catalog, not individual
 product names, model variants, model codes/specs, catalog layout labels (such as "Wood Grain Series"
@@ -614,7 +620,7 @@ export function tagsGenerationConfig(model: string): Record<string, unknown> {
   };
 }
 
-export async function renderPromptAPageImages(pdf: Buffer): Promise<{ totalPages: number; pages: PromptAPageImage[] }> {
+export async function renderPromptAPageImages(pdf: Buffer, languages = DEFAULT_CATALOG_OCR_LANGUAGES): Promise<{ totalPages: number; pages: PromptAPageImage[] }> {
   const loadingTask = getDocument({ data: new Uint8Array(pdf) });
   let document;
   let ocrWorker;
@@ -637,7 +643,7 @@ export async function renderPromptAPageImages(pdf: Buffer): Promise<{ totalPages
               viewport,
             }).promise;
             const image = canvas.toBuffer("image/png");
-            ocrWorker ??= await createWorker("eng+fra");
+            ocrWorker ??= await createWorker(languages);
             const recognized = await ocrWorker.recognize(image);
             pages.push({
               pageNumber,
@@ -714,16 +720,17 @@ export function createGeminiCatalogAnalyzer(
   model: string,
   limitedFetch: typeof fetch,
   log?: Pick<FastifyBaseLogger, "error" | "info" | "warn">,
+  ocrLanguages = DEFAULT_CATALOG_OCR_LANGUAGES,
 ): CatalogAnalyzer {
   const client = new GoogleGenAI({ apiKey, httpOptions: { fetch: limitedFetch, timeout: 120_000, retryOptions: { attempts: 1 } } });
   return async (pdf, totalPages, prompt = "supplier", extractionJobId, existingTags = []) => {
     if (prompt === "supplier") {
       let rendered;
       try {
-        rendered = await renderPromptAPageImages(pdf);
+        rendered = await renderPromptAPageImages(pdf, ocrLanguages);
       } catch (error) {
         logAnalysisFailure(log, extractionJobId, "supplier_prepare", error);
-        throw providerError(error);
+        throw new Error("Supplier page preparation failed. Check PDF rendering and OCR language data.");
       }
       if (rendered.totalPages !== totalPages) throw new Error("The catalog page count changed while preparing the supplier analysis.");
       const retryDelays = [5_000, 15_000, 30_000, 60_000];

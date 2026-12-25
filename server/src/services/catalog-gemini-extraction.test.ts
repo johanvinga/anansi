@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createWorker } from "tesseract.js";
 
 const mocks = vi.hoisted(() => ({ generate: vi.fn(), upload: vi.fn(), get: vi.fn(), remove: vi.fn(), delay: vi.fn(), ocr: vi.fn(), pdfGetDocument: vi.fn() }));
 vi.mock("node:timers/promises", () => ({ setTimeout: mocks.delay }));
@@ -30,9 +31,12 @@ vi.mock("tesseract.js", () => ({
 
 import {
   createGeminiCatalogAnalyzer,
+  countCatalogPages,
   formatTagHierarchyForPrompt,
   parseGeminiCatalogResponse,
   parseGeminiTagsOnlyResponse,
+  promptWithTags,
+  renderPromptAPageImages,
   selectedPromptAPages,
 } from "./catalog-gemini-extraction.js";
 import { GeminiRateLimitError } from "./gemini-request-limiter.js";
@@ -52,6 +56,7 @@ const testFetch: typeof fetch = vi.fn();
 describe("Gemini whole-catalog analysis", () => {
   beforeEach(() => {
     for (const mock of Object.values(mocks)) mock.mockReset();
+    vi.mocked(createWorker).mockClear();
     mocks.delay.mockResolvedValue(undefined);
     mocks.ocr.mockResolvedValue({ data: { text: "OCR supplier context", confidence: 90 } });
     mocks.pdfGetDocument.mockReturnValue({
@@ -74,6 +79,17 @@ describe("Gemini whole-catalog analysis", () => {
     expect(selectedPromptAPages(215)).toEqual([1, 2, 3, 4, 213, 214, 215]);
     expect(selectedPromptAPages(3)).toEqual([1, 2, 3]);
     expect(selectedPromptAPages(1)).toEqual([1]);
+  });
+
+  it("accepts 500-page catalogs and rejects catalogs above the limit", async () => {
+    const document = { numPages: 500 };
+    mocks.pdfGetDocument.mockReturnValue({
+      promise: Promise.resolve(document),
+      destroy: vi.fn(async () => undefined),
+    });
+    await expect(countCatalogPages(Buffer.from("pdf"), 500)).resolves.toBe(500);
+    document.numPages = 501;
+    await expect(countCatalogPages(Buffer.from("pdf"), 500)).rejects.toThrow("Catalog has 501 pages; the configured limit is 500.");
   });
 
   it("validates source pages and rejects invalid or incomplete results", () => {
@@ -271,6 +287,7 @@ describe("Gemini whole-catalog analysis", () => {
     expect(result.products).toEqual([]);
     expect(mocks.upload).not.toHaveBeenCalled();
     expect(mocks.ocr).toHaveBeenCalled();
+    expect(createWorker).toHaveBeenCalledWith("eng+fra+chi_sim+chi_tra");
     expect(mocks.generate).toHaveBeenCalledTimes(1);
     expect(mocks.generate).toHaveBeenCalledWith(expect.objectContaining({
       model: "test-model",
@@ -284,6 +301,51 @@ describe("Gemini whole-catalog analysis", () => {
     expect(mocks.remove).not.toHaveBeenCalled();
     expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("private-tag-id");
     expect(JSON.stringify(mocks.generate.mock.calls)).not.toContain("Existing tag");
+  });
+
+  it("requests an English supplier name while preserving Chinese evidence", async () => {
+    mocks.ocr.mockResolvedValue({ data: { text: "广州示例家具有限公司", confidence: 90 } });
+    const name = { value: "Guangzhou Example Furniture Co., Ltd.", pageNumber: 1, excerpt: "广州示例家具有限公司" };
+    mocks.generate.mockResolvedValue({
+      text: JSON.stringify({ catalog: { name: null }, supplier: { name } }),
+      candidates: [{ finishReason: "STOP" }],
+    });
+
+    const result = await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
+      Buffer.from("pdf"), 2, "supplier",
+    );
+
+    expect(result.supplier?.name).toEqual(name);
+    const parts = mocks.generate.mock.calls[0]?.[0].contents[0].parts;
+    expect(parts[0].text).toContain("translate\nthe name into English");
+    expect(parts[0].text).toContain("name evidence excerpt verbatim in the source language");
+    expect(parts[1].text).toContain("广州示例家具有限公司");
+  });
+
+  it("uses configured OCR languages for interactive and batch supplier page preparation", async () => {
+    mocks.generate.mockResolvedValue({
+      text: JSON.stringify({ catalog: { name: null }, supplier: null }),
+      candidates: [{ finishReason: "STOP" }],
+    });
+    await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, undefined, "eng+chi_sim")(
+      Buffer.from("pdf"), 2, "supplier",
+    );
+    await renderPromptAPageImages(Buffer.from("pdf"), "eng+chi_tra");
+    expect(vi.mocked(createWorker).mock.calls.map(([languages]) => languages)).toEqual(["eng+chi_sim", "eng+chi_tra"]);
+  });
+
+  it("requests English and French translations for Chinese categories in both analysis paths", async () => {
+    mocks.generate.mockResolvedValue({
+      text: JSON.stringify({ tags: [{ en: "Barn Door", fr: "Porte de grange", parent: null }] }),
+      candidates: [{ finishReason: "STOP" }],
+    });
+    const result = await createGeminiCatalogAnalyzer("test-key", "test-model", testFetch)(
+      Buffer.from("pdf"), 1, "tags",
+    );
+    expect(result).toMatchObject({ catalogTags: [{ en: "Barn Door", fr: "Porte de grange" }] });
+    const prompt = promptWithTags("tags");
+    expect(prompt).toContain("Translate Chinese\nproduct categories into English");
+    expect(mocks.generate.mock.calls[0]?.[0].contents[0].parts[0].text).toBe(prompt);
   });
 
   it("waits for the uploaded PDF to become active", async () => {
@@ -432,7 +494,7 @@ describe("Gemini whole-catalog analysis", () => {
     mocks.ocr.mockRejectedValue(new Error("private OCR text", { cause: { code: "ETIMEDOUT" } }));
     await expect(createGeminiCatalogAnalyzer("test-key", "test-model", testFetch, log)(
       Buffer.from("pdf"), 2, "supplier", "job-id",
-    )).rejects.toThrow("Gemini request failed");
+    )).rejects.toThrow("Supplier page preparation failed. Check PDF rendering and OCR language data.");
     expect(log.error).toHaveBeenCalledWith(
       { extractionJobId: "job-id", stage: "supplier_prepare", errorName: "Error", code: "ETIMEDOUT" },
       "Catalog analysis operation failed",

@@ -39,6 +39,7 @@ export interface CatalogBatchDeps {
   log: FastifyBaseLogger;
   maxPages: number;
   maxBytes: number;
+  ocrLanguages: string;
   model: string;
   batchClient: GeminiBatchClient;
   queue: CatalogExtractionQueue;
@@ -348,7 +349,7 @@ export async function processBatchChunk(deps: CatalogBatchDeps, chunkId: string)
         const totalPages = await countCatalogPages(buffer, deps.maxPages);
         let requestBody: Record<string, unknown>;
         if (chunk.prompt === "supplier") {
-          const rendered = await renderPromptAPageImages(buffer);
+          const rendered = await renderPromptAPageImages(buffer, deps.ocrLanguages);
           requestBody = {
             contents: [{ role: "user", parts: buildSupplierParts(rendered.pages) }],
             generationConfig: { responseMimeType: "application/json", responseJsonSchema: supplierResponseJsonSchema },
