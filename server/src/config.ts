@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { isCurrencyCode } from "./lib/currency.js";
 
+export const DEFAULT_CATALOG_OCR_LANGUAGES = "eng+fra+chi_sim+chi_tra";
+
 const optionalPositiveNumber = z.preprocess(
   (value) => value === undefined || value === "" ? undefined : Number(value),
   z.number().positive().finite().optional(),
@@ -13,13 +15,13 @@ const envSchema = z.object({
   GEMINI_BATCH_ENABLED: z.enum(["true", "false"]).default("false"),
   GEMINI_API_KEY: z.string().default(""),
   GEMINI_MODEL: z.string().trim().min(1).default("gemini-3.1-flash-lite"),
-  CATALOG_OCR_LANGUAGES: z.string().min(1).default("eng+fra"),
+  CATALOG_OCR_LANGUAGES: z.string().min(1).default(DEFAULT_CATALOG_OCR_LANGUAGES),
   CATALOG_EXTRACTION_MAX_PAGES: z.coerce
     .number()
     .int()
     .positive()
     .max(500)
-    .default(300),
+    .default(500),
   CATALOG_EXTRACTION_MAX_MB: z.coerce.number().positive().default(50),
   CATALOG_EXTRACTION_CONCURRENCY: z.coerce
     .number()
